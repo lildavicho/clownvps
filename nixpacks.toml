@@ -1,0 +1,12 @@
+[phases.install]
+cmds = [
+  "npx -y pnpm@9.12.0 install --frozen-lockfile --prod=false",
+]
+
+[phases.build]
+cmds = [
+  "npx -y pnpm@9.12.0 --filter @clownvaps/whatsapp-brain build",
+]
+
+[start]
+cmd = "node apps/whatsapp-brain/dist/index.js"

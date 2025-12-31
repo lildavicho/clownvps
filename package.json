@@ -1,0 +1,28 @@
+{
+  "name": "clownvaps-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {
+    "node": "20.x"
+  },
+  "scripts": {
+    "dev": "concurrently -n desktop,whatsapp -c cyan,magenta \"pnpm --filter @clownvaps/desktop dev\" \"pnpm --filter @clownvaps/whatsapp-brain dev\"",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "dev:desktop": "pnpm --filter @clownvaps/desktop dev",
+    "build:desktop": "pnpm --filter @clownvaps/desktop build",
+    "dev:whatsapp": "pnpm --filter @clownvaps/whatsapp-brain dev",
+    "dev:api": "pnpm --filter @clownvaps/api dev",
+    "build:api": "pnpm --filter @clownvaps/api build",
+    "lint": "pnpm -r lint",
+    "db:migrate": "tsx db/migrate.ts",
+    "db:status": "tsx db/migrate.ts status"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.16.0",
+    "concurrently": "^8.2.2",
+    "dotenv": "^17.2.3",
+    "pg": "^8.11.5",
+    "tsx": "^4.21.0"
+  }
+}

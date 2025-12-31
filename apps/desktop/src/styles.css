@@ -1,0 +1,216 @@
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+
+  /* Backgrounds */
+  --bg: 220 20% 97%;
+  --panel: 0 0% 100%;
+  --panel-2: 220 14% 94%;
+
+  /* Borders */
+  --border: 220 13% 87%;
+  --border-hover: 220 13% 80%;
+
+  /* Text */
+  --text: 220 20% 12%;
+  --text-secondary: 220 12% 40%;
+  --muted: 220 10% 55%;
+
+  /* Primary - Deep Teal */
+  --accent: 162 84% 28%;
+  --accent-hover: 162 84% 24%;
+  --accent-light: 162 60% 94%;
+
+  /* Secondary - Warm Orange */
+  --accent-2: 25 95% 53%;
+  --accent-2-hover: 25 95% 48%;
+
+  /* Semantic */
+  --success: 142 76% 32%;
+  --success-light: 142 76% 94%;
+  --warning: 38 92% 50%;
+  --warning-light: 38 92% 94%;
+  --danger: 0 84% 55%;
+  --danger-light: 0 84% 95%;
+  --info: 210 100% 50%;
+  --info-light: 210 100% 95%;
+
+  /* Gradients */
+  --app-gradient:
+    radial-gradient(circle at 0% 0%, hsl(162 40% 95% / 0.5), transparent 50%),
+    radial-gradient(circle at 100% 0%, hsl(25 60% 95% / 0.4), transparent 50%),
+    hsl(var(--bg));
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* Backgrounds */
+  --bg: 220 20% 6%;
+  --panel: 220 16% 10%;
+  --panel-2: 220 14% 14%;
+
+  /* Borders */
+  --border: 220 12% 20%;
+  --border-hover: 220 12% 28%;
+
+  /* Text */
+  --text: 220 15% 95%;
+  --text-secondary: 220 12% 70%;
+  --muted: 220 10% 55%;
+
+  /* Primary - Deep Teal */
+  --accent: 162 72% 42%;
+  --accent-hover: 162 72% 48%;
+  --accent-light: 162 50% 15%;
+
+  /* Secondary - Warm Orange */
+  --accent-2: 25 95% 58%;
+  --accent-2-hover: 25 95% 64%;
+
+  /* Semantic */
+  --success: 142 71% 42%;
+  --success-light: 142 50% 15%;
+  --warning: 38 92% 55%;
+  --warning-light: 38 60% 15%;
+  --danger: 0 72% 51%;
+  --danger-light: 0 50% 15%;
+  --info: 210 100% 55%;
+  --info-light: 210 60% 15%;
+
+  /* Gradients */
+  --app-gradient:
+    radial-gradient(circle at 0% 0%, hsl(162 50% 20% / 0.15), transparent 50%),
+    radial-gradient(circle at 100% 0%, hsl(25 60% 20% / 0.12), transparent 50%),
+    hsl(var(--bg));
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  background: var(--app-gradient);
+  background-attachment: fixed;
+  color: hsl(var(--text));
+  line-height: 1.5;
+  min-height: 100vh;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+/* Focus States - High Contrast */
+:focus-visible {
+  outline: 2px solid hsl(var(--accent));
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Scrollbar - Minimal */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--border));
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted) / 0.5);
+}
+
+/* Selection */
+::selection {
+  background: hsl(var(--accent) / 0.2);
+  color: hsl(var(--text));
+}
+
+/* Utility Classes */
+@layer utilities {
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background: hsl(var(--border));
+    border-radius: 3px;
+  }
+
+  .scrollbar-none {
+    -ms-overflow-style: none;
+  }
+
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+
+  .glass {
+    background: hsl(var(--panel) / 0.8);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+
+  /* Screen reader only */
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
+}
+
+/* Animation for loading spinner */
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

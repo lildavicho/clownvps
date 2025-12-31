@@ -1,0 +1,1 @@
+export { startSyncWorker } from "./syncWorker";

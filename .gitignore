@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-electron/
+.env
+.env.local
+.env.*.local
+*.log
+pnpm-debug.log*
+.DS_Store
+.cache/
