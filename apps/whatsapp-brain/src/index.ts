@@ -10,7 +10,7 @@ import { createServer } from 'http';
 import { Server as SocketIO, type Socket } from 'socket.io';
 
 import { testConnection } from './config/database.js';
-import { evolutionService } from './services/evolutionService.js';
+import * as evolutionService from './services/evolutionService.js';
 import { conversationManager } from './state/conversationManager.js';
 import whatsappWebhook from './webhooks/whatsapp.js';
 
@@ -47,7 +47,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 // Health check
 app.get('/health', async (req: Request, res: Response) => {
   const dbConnected = await testConnection();
-  const evolutionConnected = await evolutionService.healthCheck();
+  const evolutionConnected = await evolutionService.checkInstanceStatus();
 
   res.status(dbConnected ? 200 : 503).json({
     status: dbConnected && evolutionConnected ? 'healthy' : 'degraded',
@@ -132,7 +132,7 @@ async function startServer() {
     const dbConnected = await testConnection();
 
     console.log('[Server] Testing Evolution API connection...');
-    const evolutionConnected = await evolutionService.healthCheck();
+    const evolutionConnected = await evolutionService.checkInstanceStatus();
 
     httpServer.listen(PORT, () => {
       console.log('');

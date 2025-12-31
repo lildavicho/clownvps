@@ -100,4 +100,100 @@ Te avisaremos cuando el repartidor esté en camino 🚗
 
 ¡Gracias por tu compra! 💨`;
 
+// OpenAI Function Calling Tools
+export const TOOLS = [
+    {
+        type: "function" as const,
+        function: {
+            name: "consultar_inventario",
+            description: "Busca productos en el inventario por marca, sabor, modelo o tipo. SIEMPRE usar antes de mencionar disponibilidad o precio de un producto.",
+            parameters: {
+                type: "object",
+                properties: {
+                    query: {
+                        type: "string",
+                        description: "Término de búsqueda: marca (Geek Bar, Elf Bar), sabor (mango, sandía), o tipo de producto"
+                    }
+                },
+                required: ["query"]
+            }
+        }
+    },
+    {
+        type: "function" as const,
+        function: {
+            name: "calcular_envio",
+            description: "Calcula el costo de envío usando coordenadas GPS o una dirección de texto. El costo es $1.75 base (0-1km) + $0.25 por km adicional, máximo 20km.",
+            parameters: {
+                type: "object",
+                properties: {
+                    latitud: {
+                        type: "number",
+                        description: "Latitud GPS del cliente (usar si envió ubicación)"
+                    },
+                    longitud: {
+                        type: "number",
+                        description: "Longitud GPS del cliente (usar si envió ubicación)"
+                    },
+                    direccion: {
+                        type: "string",
+                        description: "Dirección en texto si el cliente no envió GPS"
+                    }
+                }
+            }
+        }
+    },
+    {
+        type: "function" as const,
+        function: {
+            name: "registrar_venta",
+            description: "Registra una venta en el sistema. SOLO usar cuando el cliente haya confirmado explícitamente (sí, dale, ok, confirmo).",
+            parameters: {
+                type: "object",
+                properties: {
+                    items: {
+                        type: "array",
+                        description: "Lista de productos a vender",
+                        items: {
+                            type: "object",
+                            properties: {
+                                variant_id: { type: "string", description: "ID del producto variante" },
+                                qty: { type: "number", description: "Cantidad" },
+                                price: { type: "number", description: "Precio unitario en USD" }
+                            },
+                            required: ["variant_id", "qty", "price"]
+                        }
+                    },
+                    customer_phone: {
+                        type: "string",
+                        description: "Número de teléfono del cliente"
+                    },
+                    payments: {
+                        type: "array",
+                        items: {
+                            type: "object",
+                            properties: {
+                                method: { type: "string", enum: ["efectivo", "transferencia"] },
+                                amount: { type: "number" }
+                            }
+                        }
+                    },
+                    shipping: {
+                        type: "number",
+                        description: "Costo de envío en USD"
+                    },
+                    shipping_coords: {
+                        type: "object",
+                        properties: {
+                            lat: { type: "number" },
+                            lon: { type: "number" }
+                        }
+                    }
+                },
+                required: ["items", "customer_phone", "payments"]
+            }
+        }
+    }
+];
+
 export default SYSTEM_PROMPT;
