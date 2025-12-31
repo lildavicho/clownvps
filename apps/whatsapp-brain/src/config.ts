@@ -48,8 +48,8 @@ export const config = {
   whatsappApiKey: parsed.data.WHATSAPP_API_KEY,
   googleMapsKey: parsed.data.GOOGLE_MAPS_KEY ?? null,
 
-  openaiModel: parsed.data.OPENAI_MODEL ?? "gpt-4o",
-  openaiVisionModel: parsed.data.OPENAI_VISION_MODEL ?? "gpt-4o",
+  openaiModel: parsed.data.OPENAI_MODEL ?? "gpt-4o-mini",
+  openaiVisionModel: parsed.data.OPENAI_VISION_MODEL ?? "gpt-4o-mini",
 
   adminPhones: (parsed.data.ADMIN_PHONES ?? "")
     .split(",")

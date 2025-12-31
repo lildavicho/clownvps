@@ -1,105 +1,123 @@
-/**
- * Shipping Service
- * Calculates delivery cost based on distance
- */
+import axios from 'axios';
 
-import { ShippingInfo } from '../types/index.js';
+const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY;
+const STORE_COORDS = { lat: -0.1807, lon: -78.4678 }; // ⚠️ CAMBIA a las coordenadas de tu tienda
 
-// Store coordinates (Quito, Ecuador - configurable via env)
-const STORE_COORDS = {
-  lat: parseFloat(process.env.STORE_LAT || '-0.1807'),
-  lon: parseFloat(process.env.STORE_LON || '-78.4678'),
-};
-
-// Pricing configuration
-const BASE_COST = 1.75;  // First km
-const COST_PER_KM = 0.25;  // Additional km
-const MAX_DISTANCE_KM = 20;
-
-/**
- * Calculate distance between two coordinates using Haversine formula
- */
-function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371; // Earth's radius in km
-
-  const dLat = toRadians(lat2 - lat1);
-  const dLon = toRadians(lon2 - lon1);
-
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) *
-    Math.sin(dLon / 2) * Math.sin(dLon / 2);
-
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  const distance = R * c;
-
-  return Math.round(distance * 100) / 100; // Round to 2 decimals
+interface ShippingResult {
+  distance_km: number;
+  cost: number;
+  estimated_time: string;
+  address?: string;
 }
 
-function toRadians(degrees: number): number {
-  return degrees * (Math.PI / 180);
+// Convertir dirección de texto a coordenadas
+async function geocodeAddress(address: string): Promise<{ lat: number; lon: number }> {
+  try {
+    const response = await axios.get(
+      'https://maps.googleapis.com/maps/api/geocode/json',
+      {
+        params: {
+          address: `${address}, Quito, Ecuador`,
+          key: GOOGLE_MAPS_API_KEY
+        }
+      }
+    );
+
+    if (response.data.status !== 'OK' || !response.data.results.length) {
+      throw new Error('No se pudo encontrar la dirección. Por favor verifica que esté correcta.');
+    }
+
+    const location = response.data.results[0].geometry.location;
+    return { lat: location.lat, lon: location.lng };
+  } catch (error: any) {
+    console.error('Geocoding error:', error);
+    throw new Error('No pude encontrar esa dirección. ¿Puedes enviar tu ubicación por GPS?');
+  }
 }
 
-/**
- * Calculate shipping cost for a given location
- */
-export async function calculate(lat: number, lon: number): Promise<ShippingInfo> {
-  const distance = calculateDistance(STORE_COORDS.lat, STORE_COORDS.lon, lat, lon);
+// Calcular distancia REAL con Google Distance Matrix
+async function calculateRealDistance(
+  originLat: number,
+  originLon: number,
+  destLat: number,
+  destLon: number
+): Promise<number> {
+  try {
+    const response = await axios.get(
+      'https://maps.googleapis.com/maps/api/distancematrix/json',
+      {
+        params: {
+          origins: `${originLat},${originLon}`,
+          destinations: `${destLat},${destLon}`,
+          key: GOOGLE_MAPS_API_KEY,
+          units: 'metric'
+        }
+      }
+    );
 
-  console.log(`[Shipping] Distance from store: ${distance}km`);
+    if (response.data.status !== 'OK') {
+      throw new Error('No se pudo calcular la distancia');
+    }
 
-  if (distance > MAX_DISTANCE_KM) {
-    return {
-      distance_km: distance,
-      cost: 0,
-      estimated_time: 'N/A',
-      within_range: false,
-    };
+    const element = response.data.rows[0].elements[0];
+
+    if (element.status !== 'OK') {
+      throw new Error('La ubicación está fuera del área de cobertura');
+    }
+
+    const distanceInMeters = element.distance.value;
+    return distanceInMeters / 1000; // Convertir a km
+  } catch (error: any) {
+    console.error('Distance calculation error:', error);
+    throw new Error('No pude calcular la distancia. ¿Puedes verificar la dirección?');
   }
+}
 
-  // Calculate cost
-  // 0-1km = $1.75 base
-  // Each additional km = $0.25
-  let cost: number;
-  if (distance <= 1) {
-    cost = BASE_COST;
+// Calcular costo de envío (acepta coordenadas o dirección de texto)
+export async function calculateShipping(
+  input: string | { lat: number; lon: number }
+): Promise<ShippingResult> {
+  let destCoords: { lat: number; lon: number };
+  let addressText: string | undefined;
+
+  // Si es texto (dirección), geocodificar
+  if (typeof input === 'string') {
+    destCoords = await geocodeAddress(input);
+    addressText = input;
   } else {
-    cost = BASE_COST + ((distance - 1) * COST_PER_KM);
+    // Si son coordenadas GPS
+    destCoords = input;
   }
 
-  // Round cost to 2 decimals
-  cost = Math.round(cost * 100) / 100;
+  // Calcular distancia real usando Google Distance Matrix
+  const distance = await calculateRealDistance(
+    STORE_COORDS.lat,
+    STORE_COORDS.lon,
+    destCoords.lat,
+    destCoords.lon
+  );
 
-  // Estimate delivery time based on distance
-  let estimatedTime: string;
-  if (distance <= 5) {
-    estimatedTime = '30-45 minutos';
-  } else if (distance <= 10) {
-    estimatedTime = '45-60 minutos';
-  } else {
-    estimatedTime = '60-90 minutos';
+  // Validar rango de envío
+  if (distance > 20) {
+    throw new Error('Lo siento, solo hacemos envíos hasta 20km de distancia 😔');
   }
+
+  // Calcular costo: $1.75 base (0-1km) + $0.25 por cada km adicional
+  const cost = distance <= 1
+    ? 1.75
+    : 1.75 + ((distance - 1) * 0.25);
+
+  // Estimar tiempo de entrega
+  const estimatedTime = distance < 5
+    ? '30-45 minutos'
+    : distance < 10
+      ? '45-60 minutos'
+      : '60-90 minutos';
 
   return {
-    distance_km: distance,
-    cost,
+    distance_km: parseFloat(distance.toFixed(2)),
+    cost: parseFloat(cost.toFixed(2)),
     estimated_time: estimatedTime,
-    within_range: true,
+    address: addressText
   };
 }
-
-/**
- * Validate if location is within delivery range
- */
-export function isWithinRange(lat: number, lon: number): boolean {
-  const distance = calculateDistance(STORE_COORDS.lat, STORE_COORDS.lon, lat, lon);
-  return distance <= MAX_DISTANCE_KM;
-}
-
-export const shippingService = {
-  calculate,
-  isWithinRange,
-  calculateDistance,
-};
-
-export default shippingService;

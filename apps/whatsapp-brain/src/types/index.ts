@@ -128,6 +128,12 @@ export interface EvolutionWebhook {
                 degreesLatitude?: number;
                 degreesLongitude?: number;
             };
+            audioMessage?: {
+                url?: string;
+                mimetype?: string;
+                seconds?: number;
+                ptt?: boolean; // Push-to-talk (voice note indicator)
+            };
         };
     };
     // Alternative structure
@@ -144,6 +150,12 @@ export interface EvolutionWebhook {
         locationMessage?: {
             degreesLatitude?: number;
             degreesLongitude?: number;
+        };
+        audioMessage?: {
+            url?: string;
+            mimetype?: string;
+            seconds?: number;
+            ptt?: boolean;
         };
     };
 }
