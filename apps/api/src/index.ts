@@ -1,22 +1,29 @@
 /**
  * ClownVPS API Server
- * REST API for Neon PostgreSQL
+ * REST API for Neon PostgreSQL + WebSockets
  */
 
 import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
+import { createServer } from 'http';
 
 import { testConnection } from './config/database.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { initWebSocketServer } from './websockets/syncServer.js';
+import { initFirebaseAdmin } from './services/notificationService.js';
 
 // Routes
+import authRouter from './routes/auth.js';
 import productsRouter from './routes/products.js';
 import inventoryRouter from './routes/inventory.js';
 import salesRouter from './routes/sales.js';
 import reportsRouter from './routes/reports.js';
+import pendingSalesRouter from './routes/pendingSales.js';
+import devicesRouter from './routes/devices.js';
 
 const app: express.Express = express();
+const httpServer = createServer(app);
 const PORT = process.env.PORT || 3000;
 
 // =============================================================================
@@ -27,7 +34,7 @@ const PORT = process.env.PORT || 3000;
 app.use(cors({
     origin: '*',
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Tenant-ID', 'X-Branch-ID'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Tenant-ID', 'X-Branch-ID', 'X-API-Key'],
 }));
 
 // Parse JSON bodies
@@ -44,6 +51,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 // ROUTES
 // =============================================================================
 
+// Public routes
+app.use('/api/auth', authRouter);
+
 // Health check
 app.get('/health', async (req: Request, res: Response) => {
     const dbConnected = await testConnection();
@@ -54,6 +64,7 @@ app.get('/health', async (req: Request, res: Response) => {
         timestamp: new Date().toISOString(),
         database: dbConnected ? 'connected' : 'disconnected',
         environment: process.env.NODE_ENV || 'development',
+        websocket: 'enabled',
     });
 });
 
@@ -62,6 +73,8 @@ app.use('/api/products', productsRouter);
 app.use('/api/inventory', inventoryRouter);
 app.use('/api/sales', salesRouter);
 app.use('/api/reports', reportsRouter);
+app.use('/api/pending-sales', pendingSalesRouter);
+app.use('/api/admin', devicesRouter);
 
 // Root endpoint
 app.get('/', (req: Request, res: Response) => {
@@ -71,11 +84,15 @@ app.get('/', (req: Request, res: Response) => {
         description: 'REST API for ClownVPS POS System',
         endpoints: {
             health: 'GET /health',
+            authLogin: 'POST /api/auth/login',
             products: 'GET /api/products',
             inventory: 'GET /api/inventory',
             sales: 'POST /api/sales',
+            pendingSales: 'GET /api/pending-sales',
+            registerDevice: 'POST /api/admin/register-device',
             reports: 'GET /api/reports/sales?from=YYYY-MM-DD&to=YYYY-MM-DD',
         },
+        websocket: 'Socket.IO enabled on same port',
         documentation: 'See README.md for full API documentation',
     });
 });
@@ -105,8 +122,15 @@ async function startServer() {
             console.error('[Server] Check DATABASE_URL environment variable');
         }
 
-        // Start listening
-        app.listen(PORT, () => {
+        // Initialize Firebase Admin
+        await initFirebaseAdmin();
+
+        // Initialize WebSocket server
+        const io = initWebSocketServer(httpServer);
+        console.log('[Server] WebSocket server initialized');
+
+        // Start listening (use httpServer instead of app.listen for Socket.IO)
+        httpServer.listen(PORT, () => {
             console.log('');
             console.log('═══════════════════════════════════════════════════════');
             console.log(`  🚀 ClownVPS API Server`);
@@ -114,6 +138,8 @@ async function startServer() {
             console.log(`  Port:        ${PORT}`);
             console.log(`  Environment: ${process.env.NODE_ENV || 'development'}`);
             console.log(`  Database:    ${dbConnected ? '✅ Connected' : '❌ Disconnected'}`);
+            console.log(`  WebSocket:   ✅ Enabled`);
+            console.log(`  Firebase:    ✅ Initialized`);
             console.log(`  Health:      http://localhost:${PORT}/health`);
             console.log('═══════════════════════════════════════════════════════');
             console.log('');

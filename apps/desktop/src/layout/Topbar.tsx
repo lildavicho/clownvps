@@ -1,8 +1,8 @@
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { useThemeStore } from "@/store/themeStore";
-import { Search } from "@/components/icons";
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Search } from '@/components/icons';
+import { useThemeStore } from '@/store/themeStore';
 
 export const Topbar = () => {
   const theme = useThemeStore((state) => state.theme);
@@ -15,7 +15,7 @@ export const Topbar = () => {
           <p className="text-xs uppercase tracking-[0.28em] text-muted">Clown VPS</p>
           <p className="text-lg font-semibold text-text">Sistema de Ventas</p>
         </div>
-        <div className="hidden lg:block relative">
+        <div className="relative hidden lg:block">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
           <Input
             placeholder="Buscar producto, pedido o cliente..."
@@ -25,12 +25,11 @@ export const Topbar = () => {
         </div>
       </div>
       <div className="flex items-center gap-3">
-        <Badge variant="outline">Tiempo Real</Badge>
-        <Badge variant="success">En Línea</Badge>
+        <Badge variant="outline">Tiempo real</Badge>
         <Button variant="ghost" size="sm" onClick={toggleTheme}>
-          {theme === "dark" ? "Modo Claro" : "Modo Oscuro"}
+          {theme === 'dark' ? 'Modo claro' : 'Modo oscuro'}
         </Button>
-        <Button size="sm">Nueva Venta</Button>
+        <Button size="sm">Nueva venta</Button>
       </div>
     </header>
   );

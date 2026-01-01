@@ -24,6 +24,7 @@ export interface ProductVariant {
     attributes: VariantAttributes;
     price: number;
     cost: number;
+    image_url?: string | null;
     active: boolean;
 }
 
@@ -44,7 +45,9 @@ export interface CreateProductDTO {
         attributes: VariantAttributes;
         price: number;
         cost?: number;
+        image_url?: string;
     };
+    stock?: number;
 }
 
 // =============================================================================

@@ -3,10 +3,20 @@
  * Handles product and variant operations
  */
 
-import { query } from '../config/database.js';
+import { pool, query } from '../config/database.js';
 import { Product, ProductVariant, CreateProductDTO, NotFoundError } from '../types/index.js';
+import crypto from 'crypto';
 
-const TENANT_ID = process.env.TENANT_ID || '00000000-0000-0000-0000-000000000001';
+const DEFAULT_TENANT_ID = '00000000-0000-0000-0000-000000000001';
+const DEFAULT_BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+
+function getTenantIdFallback(): string {
+    return process.env.TENANT_ID || DEFAULT_TENANT_ID;
+}
+
+function getBranchIdFallback(): string {
+    return process.env.BRANCH_ID || DEFAULT_BRANCH_ID;
+}
 
 /**
  * Get all active products with their variants
@@ -15,8 +25,9 @@ export async function getProducts(options?: {
     active?: boolean;
     limit?: number;
     offset?: number;
-}): Promise<Product[]> {
+}, tenantId?: string): Promise<Product[]> {
     const { active = true, limit = 100, offset = 0 } = options || {};
+    const scopedTenantId = tenantId || getTenantIdFallback();
 
     // Get products
     const productsResult = await query<Product>(
@@ -26,7 +37,7 @@ export async function getProducts(options?: {
        AND ($2::boolean IS NULL OR active = $2)
      ORDER BY name ASC
      LIMIT $3 OFFSET $4`,
-        [TENANT_ID, active, limit, offset]
+        [scopedTenantId, active, limit, offset]
     );
 
     if (productsResult.rows.length === 0) {
@@ -36,13 +47,13 @@ export async function getProducts(options?: {
     // Get variants for all products
     const productIds = productsResult.rows.map((p) => p.id);
     const variantsResult = await query<ProductVariant>(
-        `SELECT id, tenant_id, product_id, sku, attributes, price, cost, active
+        `SELECT id, tenant_id, product_id, sku, attributes, price, cost, image_url, active
      FROM product_variants
      WHERE tenant_id = $1
        AND product_id = ANY($2)
        AND active = true
      ORDER BY sku`,
-        [TENANT_ID, productIds]
+        [scopedTenantId, productIds]
     );
 
     // Group variants by product
@@ -67,12 +78,13 @@ export async function getProducts(options?: {
 /**
  * Get a single product by ID
  */
-export async function getProductById(productId: string): Promise<Product> {
+export async function getProductById(productId: string, tenantId?: string): Promise<Product> {
+    const scopedTenantId = tenantId || getTenantIdFallback();
     const productResult = await query<Product>(
         `SELECT id, tenant_id, name, description, active, created_at
      FROM products
      WHERE tenant_id = $1 AND id = $2`,
-        [TENANT_ID, productId]
+        [scopedTenantId, productId]
     );
 
     if (productResult.rows.length === 0) {
@@ -83,10 +95,10 @@ export async function getProductById(productId: string): Promise<Product> {
 
     // Get variants
     const variantsResult = await query<ProductVariant>(
-        `SELECT id, tenant_id, product_id, sku, attributes, price, cost, active
+        `SELECT id, tenant_id, product_id, sku, attributes, price, cost, image_url, active
      FROM product_variants
      WHERE tenant_id = $1 AND product_id = $2`,
-        [TENANT_ID, productId]
+        [scopedTenantId, productId]
     );
 
     return {
@@ -102,8 +114,9 @@ export async function getProductById(productId: string): Promise<Product> {
 /**
  * Search products by name, brand, or flavor
  */
-export async function searchProducts(searchQuery: string): Promise<Product[]> {
+export async function searchProducts(searchQuery: string, tenantId?: string): Promise<Product[]> {
     const pattern = `%${searchQuery}%`;
+    const scopedTenantId = tenantId || getTenantIdFallback();
 
     const result = await query<Product & { variants: ProductVariant[] }>(
         `SELECT DISTINCT p.id, p.tenant_id, p.name, p.description, p.active, p.created_at
@@ -121,7 +134,7 @@ export async function searchProducts(searchQuery: string): Promise<Product[]> {
        )
      ORDER BY p.name
      LIMIT 20`,
-        [TENANT_ID, pattern]
+        [scopedTenantId, pattern]
     );
 
     if (result.rows.length === 0) {
@@ -131,12 +144,12 @@ export async function searchProducts(searchQuery: string): Promise<Product[]> {
     // Get variants for found products
     const productIds = result.rows.map((p) => p.id);
     const variantsResult = await query<ProductVariant>(
-        `SELECT id, tenant_id, product_id, sku, attributes, price, cost, active
+        `SELECT id, tenant_id, product_id, sku, attributes, price, cost, image_url, active
      FROM product_variants
      WHERE tenant_id = $1
        AND product_id = ANY($2)
        AND active = true`,
-        [TENANT_ID, productIds]
+        [scopedTenantId, productIds]
     );
 
     const variantsByProduct = new Map<string, ProductVariant[]>();
@@ -157,44 +170,80 @@ export async function searchProducts(searchQuery: string): Promise<Product[]> {
 }
 
 /**
- * Create a new product with variant
+ * Create a new product with variant and initial stock
  */
 export async function createProduct(data: CreateProductDTO): Promise<Product> {
-    // Insert product
-    const productResult = await query<Product>(
-        `INSERT INTO products (tenant_id, name, description, active)
-     VALUES ($1, $2, $3, true)
-     RETURNING id, tenant_id, name, description, active, created_at`,
-        [TENANT_ID, data.name, data.description || null]
-    );
+    return createProductForTenant(getTenantIdFallback(), getBranchIdFallback(), data);
+}
 
-    const product = productResult.rows[0];
+export async function createProductForTenant(tenantId: string, branchId: string, data: CreateProductDTO): Promise<Product> {
 
-    // Insert variant
-    const variantResult = await query<ProductVariant>(
-        `INSERT INTO product_variants (tenant_id, product_id, sku, attributes, price, cost, active)
-     VALUES ($1, $2, $3, $4, $5, $6, true)
-     RETURNING id, tenant_id, product_id, sku, attributes, price, cost, active`,
-        [
-            TENANT_ID,
-            product.id,
-            data.variant.sku || null,
-            JSON.stringify(data.variant.attributes),
-            data.variant.price,
-            data.variant.cost || 0,
-        ]
-    );
+    const client = await pool.connect();
 
-    return {
-        ...product,
-        variants: [
-            {
-                ...variantResult.rows[0],
-                price: Number(variantResult.rows[0].price),
-                cost: Number(variantResult.rows[0].cost),
-            },
-        ],
-    };
+    const sku = data.variant.sku && data.variant.sku.trim().length > 0
+        ? data.variant.sku.trim()
+        : `SKU-${Date.now().toString().slice(-8)}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
+
+    try {
+        await client.query('BEGIN');
+
+        // 1. Insert product
+        const productResult = await client.query<Product>(
+            `INSERT INTO products (tenant_id, name, description, active)
+             VALUES ($1, $2, $3, true)
+             RETURNING id, tenant_id, name, description, active, created_at`,
+            [tenantId, data.name, data.description || null]
+        );
+
+        const product = productResult.rows[0];
+
+        // 2. Insert variant (with image_url)
+        const variantResult = await client.query<ProductVariant>(
+            `INSERT INTO product_variants (tenant_id, product_id, sku, attributes, price, cost, image_url, active)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, true)
+             RETURNING id, tenant_id, product_id, sku, attributes, price, cost, image_url, active`,
+            [
+                tenantId,
+                product.id,
+                sku,
+                JSON.stringify(data.variant.attributes),
+                data.variant.price,
+                data.variant.cost || 0,
+                data.variant.image_url || null,
+            ]
+        );
+
+        const variant = variantResult.rows[0];
+
+        // 3. Insert initial stock if provided
+        if (data.stock !== undefined && data.stock >= 0) {
+            await client.query(
+                `INSERT INTO inventory (tenant_id, branch_id, variant_id, stock, updated_at)
+                 VALUES ($1, $2, $3, $4, NOW())
+                 ON CONFLICT (tenant_id, branch_id, variant_id)
+                 DO UPDATE SET stock = $4, updated_at = NOW()`,
+                [tenantId, branchId, variant.id, data.stock]
+            );
+        }
+
+        await client.query('COMMIT');
+
+        return {
+            ...product,
+            variants: [
+                {
+                    ...variant,
+                    price: Number(variant.price),
+                    cost: Number(variant.cost),
+                },
+            ],
+        };
+    } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+    } finally {
+        client.release();
+    }
 }
 
 export const productService = {
@@ -202,6 +251,7 @@ export const productService = {
     getProductById,
     searchProducts,
     createProduct,
+    createProductForTenant,
 };
 
 export default productService;

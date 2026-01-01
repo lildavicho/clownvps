@@ -3,6 +3,7 @@
  */
 
 import { z } from 'zod';
+import { Request, Response, NextFunction } from 'express';
 
 // =============================================================================
 // PRODUCT SCHEMAS
@@ -24,7 +25,9 @@ export const createProductSchema = z.object({
         attributes: variantAttributesSchema,
         price: z.number().positive('Price must be positive'),
         cost: z.number().nonnegative().optional(),
+        image_url: z.string().url().optional().or(z.literal('')),
     }),
+    stock: z.number().int().nonnegative().optional(),
 });
 
 export const searchQuerySchema = z.object({
@@ -93,8 +96,6 @@ export const reportQuerySchema = z.object({
 // =============================================================================
 // VALIDATION HELPER
 // =============================================================================
-
-import { Request, Response, NextFunction } from 'express';
 
 /**
  * Middleware factory for validating request body
