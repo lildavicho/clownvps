@@ -3,14 +3,14 @@
  * Handles image uploads to ImageKit
  */
 
-import { Router, Request, Response, NextFunction } from 'express';
+import { Router, Request, Response, NextFunction, IRouter } from 'express';
 import multer from 'multer';
 import { uploadImage, deleteImage } from '../services/imagekitService.js';
 import { tenantAuth } from '../middleware/tenantAuth.js';
 import { authorize } from '../middleware/authorize.js';
 
-// Crear router
-const router = Router();
+// Crear router con tipo explícito
+const router: IRouter = Router();
 
 // Configurar multer
 const upload = multer({
