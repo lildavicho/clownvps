@@ -38,31 +38,101 @@ async function loadTenantStatus(client: import('pg').PoolClient, tenantId: strin
   licenseActive: boolean;
   licenseExpired: boolean;
 }> {
-  const tenant = await client.query<{ id: string }>('select id from public.tenants where id = $1', [tenantId]);
-  if (tenant.rows.length === 0) return { exists: false, licenseActive: false, licenseExpired: false };
+  const now = Date.now();
+  let tenantRow:
+    | {
+        id: string;
+        status?: unknown;
+        subscription_ends_at?: unknown;
+        trial_ends_at?: unknown;
+        is_active?: unknown;
+      }
+    | null = null;
 
-  const license = await client.query<{ status: string; expires_at: string | null }>(
-    `
-      select status, expires_at
-      from public.licenses
-      where tenant_id = $1
-      order by expires_at desc nulls last
-      limit 1
-    `,
-    [tenantId]
-  );
+  try {
+    const tenant = await client.query<{
+      id: string;
+      status?: string | null;
+      subscription_ends_at?: string | null;
+      trial_ends_at?: string | null;
+      is_active?: boolean | null;
+    }>(
+      `
+        select id, status, subscription_ends_at, trial_ends_at, is_active
+        from public.tenants
+        where id = $1
+        limit 1
+      `,
+      [tenantId]
+    );
+    tenantRow = tenant.rows[0] ?? null;
+  } catch {
+    const tenant = await client.query<{ id: string }>('select id from public.tenants where id = $1 limit 1', [tenantId]);
+    tenantRow = tenant.rows[0] ?? null;
+  }
 
-  if (license.rows.length === 0) {
+  if (!tenantRow) return { exists: false, licenseActive: false, licenseExpired: false };
+
+  const statusRaw = typeof tenantRow.status === 'string' ? tenantRow.status.toLowerCase() : null;
+  const isActiveFlag = typeof tenantRow.is_active === 'boolean' ? tenantRow.is_active : true;
+  const subscriptionEndsAt = typeof tenantRow.subscription_ends_at === 'string' ? Date.parse(tenantRow.subscription_ends_at) : NaN;
+  const trialEndsAt = typeof tenantRow.trial_ends_at === 'string' ? Date.parse(tenantRow.trial_ends_at) : NaN;
+
+  const tenantEnd = Number.isFinite(subscriptionEndsAt) ? subscriptionEndsAt : Number.isFinite(trialEndsAt) ? trialEndsAt : null;
+  const tenantExpired = tenantEnd !== null ? tenantEnd < now : false;
+  const tenantActive = isActiveFlag && (!statusRaw || statusRaw === 'active' || statusRaw === 'trial') && !tenantExpired;
+
+  // Prefer the tenant subscription fields when present; fall back to licenses table.
+  if (tenantActive) return { exists: true, licenseActive: true, licenseExpired: false };
+
+  const readLicense = async (): Promise<{ status: string; end: number | null } | null> => {
+    try {
+      const license = await client.query<{ status: string; expires_at: string | null }>(
+        `
+          select status, expires_at
+          from public.licenses
+          where tenant_id = $1
+          order by expires_at desc nulls last
+          limit 1
+        `,
+        [tenantId]
+      );
+      const row = license.rows[0];
+      if (!row) return null;
+      const end = row.expires_at ? Date.parse(row.expires_at) : null;
+      return { status: row.status, end: Number.isFinite(end) ? end : null };
+    } catch (e: unknown) {
+      if (!(e && typeof e === 'object' && 'code' in e)) return null;
+      const code = (e as { code?: unknown }).code;
+      if (code !== '42703' && code !== '42P01') return null;
+
+      const license = await client.query<{ status: string; period_end: string | null }>(
+        `
+          select status, period_end
+          from public.licenses
+          where tenant_id = $1
+          order by period_end desc nulls last
+          limit 1
+        `,
+        [tenantId]
+      );
+      const row = license.rows[0];
+      if (!row) return null;
+      const end = row.period_end ? Date.parse(row.period_end) : null;
+      return { status: row.status, end: Number.isFinite(end) ? end : null };
+    }
+  };
+
+  const license = await readLicense();
+  if (!license) {
     return { exists: true, licenseActive: false, licenseExpired: true };
   }
 
-  const row = license.rows[0];
-  const status = row.status;
-  const expiresAt = row.expires_at ? new Date(row.expires_at).getTime() : null;
-  const now = Date.now();
-  const expired = expiresAt !== null ? expiresAt < now : false;
-  const active = status === 'active' && !expired;
-  return { exists: true, licenseActive: active, licenseExpired: expired || status !== 'active' };
+  const licenseStatus = license.status.toLowerCase();
+  const expired = license.end !== null ? license.end < now : false;
+  const statusActive = licenseStatus === 'active' || licenseStatus === 'paid' || licenseStatus === 'trial';
+  const active = statusActive && !expired;
+  return { exists: true, licenseActive: active, licenseExpired: !active };
 }
 
 export async function tenantAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -120,4 +190,3 @@ export async function tenantAuth(req: Request, res: Response, next: NextFunction
 }
 
 export default tenantAuth;
-

@@ -4,29 +4,27 @@
  */
 
 import { query, transaction } from '../config/database.js';
-import { inventoryService } from './inventoryService.js';
 import { Sale, SaleItem, Payment, CreateSaleDTO, NotFoundError, ConflictError } from '../types/index.js';
-import pg from 'pg';
 
-const TENANT_ID = process.env.TENANT_ID || '00000000-0000-0000-0000-000000000001';
-const BRANCH_ID = process.env.BRANCH_ID || '00000000-0000-0000-0000-000000000001';
+const DEFAULT_TENANT_ID = '00000000-0000-0000-0000-000000000001';
+const DEFAULT_BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+
+function getTenantIdFallback(): string {
+    return process.env.TENANT_ID || DEFAULT_TENANT_ID;
+}
+
+function getBranchIdFallback(): string {
+    return process.env.BRANCH_ID || DEFAULT_BRANCH_ID;
+}
 
 /**
  * Create a new sale with items and payments (TRANSACTIONAL)
  */
 export async function createSale(data: CreateSaleDTO): Promise<Sale> {
-    // Pre-validate: check stock availability
-    const stockCheck = await inventoryService.checkAvailability(
-        data.items.map((item) => ({ variantId: item.variant_id, qty: item.qty }))
-    );
+    return createSaleForTenant(getTenantIdFallback(), getBranchIdFallback(), data);
+}
 
-    if (!stockCheck.available) {
-        const details = stockCheck.unavailable
-            .map((u) => `${u.variantId}: requested ${u.requested}, available ${u.available}`)
-            .join('; ');
-        throw new ConflictError(`Insufficient stock: ${details}`);
-    }
-
+export async function createSaleForTenant(tenantId: string, branchId: string, data: CreateSaleDTO): Promise<Sale> {
     // Calculate totals
     const subtotal = data.items.reduce((sum, item) => sum + item.price * item.qty, 0);
     const discount = data.discount || 0;
@@ -44,6 +42,22 @@ export async function createSale(data: CreateSaleDTO): Promise<Sale> {
 
     // Execute transaction
     return await transaction(async (client) => {
+        // 0. Validate stock (FOR UPDATE)
+        for (const item of data.items) {
+            const stockResult = await client.query<{ stock: string | number }>(
+                `select stock
+                 from inventory
+                 where tenant_id = $1 and branch_id = $2 and variant_id = $3
+                 for update`,
+                [tenantId, branchId, item.variant_id]
+            );
+
+            const current = stockResult.rows.length > 0 ? Number(stockResult.rows[0].stock) : 0;
+            if (current < item.qty) {
+                throw new ConflictError(`Insufficient stock for ${item.variant_id}: requested ${item.qty}, available ${current}`);
+            }
+        }
+
         // 1. Insert sale
         const saleResult = await client.query<Sale>(
             `INSERT INTO sales (
@@ -53,7 +67,7 @@ export async function createSale(data: CreateSaleDTO): Promise<Sale> {
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'paid')
        RETURNING id, tenant_id, branch_id, customer_id, customer_phone,
                  subtotal, discount, tax, shipping, total, status, created_at`,
-            [TENANT_ID, BRANCH_ID, data.customer_phone || null, subtotal, discount, tax, shipping, total]
+            [tenantId, branchId, data.customer_phone || null, subtotal, discount, tax, shipping, total]
         );
 
         const sale = saleResult.rows[0];
@@ -63,10 +77,10 @@ export async function createSale(data: CreateSaleDTO): Promise<Sale> {
         for (const item of data.items) {
             const lineTotal = item.price * item.qty;
             const itemResult = await client.query<SaleItem>(
-                `INSERT INTO sale_items (sale_id, variant_id, qty, price, line_total)
-         VALUES ($1, $2, $3, $4, $5)
+                `INSERT INTO sale_items (tenant_id, sale_id, variant_id, qty, price, line_total)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING id, sale_id, variant_id, qty, price, line_total`,
-                [sale.id, item.variant_id, item.qty, item.price, lineTotal]
+                [tenantId, sale.id, item.variant_id, item.qty, item.price, lineTotal]
             );
             itemsInserted.push({
                 ...itemResult.rows[0],
@@ -82,7 +96,7 @@ export async function createSale(data: CreateSaleDTO): Promise<Sale> {
                 `UPDATE inventory
          SET stock = stock - $4, updated_at = NOW()
          WHERE tenant_id = $1 AND branch_id = $2 AND variant_id = $3`,
-                [TENANT_ID, BRANCH_ID, item.variant_id, item.qty]
+                [tenantId, branchId, item.variant_id, item.qty]
             );
         }
 
@@ -90,18 +104,16 @@ export async function createSale(data: CreateSaleDTO): Promise<Sale> {
         const paymentsInserted: Payment[] = [];
         for (const payment of data.payments) {
             const paymentResult = await client.query<Payment>(
-                `INSERT INTO payments (sale_id, method, amount, reference)
-         VALUES ($1, $2, $3, $4)
+                `INSERT INTO payments (tenant_id, sale_id, method, amount, reference)
+         VALUES ($1, $2, $3, $4, $5)
          RETURNING id, sale_id, method, amount, reference, created_at`,
-                [sale.id, payment.method, payment.amount, payment.reference || null]
+                [tenantId, sale.id, payment.method, payment.amount, payment.reference || null]
             );
             paymentsInserted.push({
                 ...paymentResult.rows[0],
                 amount: Number(paymentResult.rows[0].amount),
             });
         }
-
-        console.log(`[Sales] Sale ${sale.id} created: $${total.toFixed(2)}`);
 
         return {
             ...sale,
@@ -120,12 +132,16 @@ export async function createSale(data: CreateSaleDTO): Promise<Sale> {
  * Get a sale by ID with items and payments
  */
 export async function getSaleById(saleId: string): Promise<Sale> {
+    return getSaleByIdForTenant(saleId, getTenantIdFallback());
+}
+
+export async function getSaleByIdForTenant(saleId: string, tenantId: string): Promise<Sale> {
     const saleResult = await query<Sale>(
         `SELECT id, tenant_id, branch_id, customer_id, customer_phone,
             subtotal, discount, tax, shipping, total, status, created_at
      FROM sales
      WHERE tenant_id = $1 AND id = $2`,
-        [TENANT_ID, saleId]
+        [tenantId, saleId]
     );
 
     if (saleResult.rows.length === 0) {
@@ -139,18 +155,18 @@ export async function getSaleById(saleId: string): Promise<Sale> {
         `SELECT si.id, si.sale_id, si.variant_id, si.qty, si.price, si.line_total,
             p.name as product_name, pv.sku as variant_sku
      FROM sale_items si
-     JOIN product_variants pv ON si.variant_id = pv.id
-     JOIN products p ON pv.product_id = p.id
-     WHERE si.sale_id = $1`,
-        [saleId]
+     JOIN product_variants pv ON pv.tenant_id = $2 AND si.variant_id = pv.id
+     JOIN products p ON p.tenant_id = $2 AND pv.product_id = p.id
+     WHERE si.sale_id = $1 AND si.tenant_id = $2`,
+        [saleId, tenantId]
     );
 
     // Get payments
     const paymentsResult = await query<Payment>(
         `SELECT id, sale_id, method, amount, reference, created_at
      FROM payments
-     WHERE sale_id = $1`,
-        [saleId]
+     WHERE tenant_id = $2 AND sale_id = $1`,
+        [saleId, tenantId]
     );
 
     return {
@@ -182,13 +198,14 @@ export async function getSales(options?: {
     status?: string;
     from?: string;
     to?: string;
-}): Promise<{ data: Sale[]; total: number; page: number; limit: number }> {
+}, tenantId?: string): Promise<{ data: Sale[]; total: number; page: number; limit: number }> {
     const page = options?.page || 1;
     const limit = Math.min(options?.limit || 20, 100);
     const offset = (page - 1) * limit;
+    const scopedTenantId = tenantId || getTenantIdFallback();
 
     let whereClause = 'WHERE tenant_id = $1';
-    const params: unknown[] = [TENANT_ID];
+    const params: unknown[] = [scopedTenantId];
     let paramIndex = 2;
 
     if (options?.status) {
@@ -246,13 +263,17 @@ export async function getSales(options?: {
  * Cancel a sale and restore inventory
  */
 export async function cancelSale(saleId: string): Promise<Sale> {
+    return cancelSaleForTenant(getTenantIdFallback(), getBranchIdFallback(), saleId);
+}
+
+export async function cancelSaleForTenant(tenantId: string, branchId: string, saleId: string): Promise<Sale> {
     return await transaction(async (client) => {
         // Get sale
         const saleResult = await client.query<Sale>(
             `SELECT id, tenant_id, branch_id, status
        FROM sales
        WHERE tenant_id = $1 AND id = $2`,
-            [TENANT_ID, saleId]
+            [tenantId, saleId]
         );
 
         if (saleResult.rows.length === 0) {
@@ -267,17 +288,18 @@ export async function cancelSale(saleId: string): Promise<Sale> {
 
         // Get sale items to restore inventory
         const itemsResult = await client.query<{ variant_id: string; qty: number }>(
-            `SELECT variant_id, qty FROM sale_items WHERE sale_id = $1`,
-            [saleId]
+            `SELECT variant_id, qty FROM sale_items WHERE tenant_id = $2 AND sale_id = $1`,
+            [saleId, tenantId]
         );
 
         // Restore inventory
+        const restoreBranchId = sale.branch_id || branchId;
         for (const item of itemsResult.rows) {
             await client.query(
                 `UPDATE inventory
          SET stock = stock + $4, updated_at = NOW()
          WHERE tenant_id = $1 AND branch_id = $2 AND variant_id = $3`,
-                [TENANT_ID, BRANCH_ID, item.variant_id, item.qty]
+                [tenantId, restoreBranchId, item.variant_id, item.qty]
             );
         }
 
@@ -285,13 +307,11 @@ export async function cancelSale(saleId: string): Promise<Sale> {
         const updateResult = await client.query<Sale>(
             `UPDATE sales
        SET status = 'cancelled'
-       WHERE id = $1
+       WHERE tenant_id = $2 AND id = $1
        RETURNING id, tenant_id, branch_id, customer_id, customer_phone,
                  subtotal, discount, tax, shipping, total, status, created_at`,
-            [saleId]
+            [saleId, tenantId]
         );
-
-        console.log(`[Sales] Sale ${saleId} cancelled, inventory restored`);
 
         const updatedSale = updateResult.rows[0];
         return {
@@ -307,9 +327,12 @@ export async function cancelSale(saleId: string): Promise<Sale> {
 
 export const salesService = {
     createSale,
+    createSaleForTenant,
     getSaleById,
+    getSaleByIdForTenant,
     getSales,
     cancelSale,
+    cancelSaleForTenant,
 };
 
 export default salesService;

@@ -48,7 +48,7 @@ router.post('/register-device', tenantAuth, asyncHandler(async (req: Request, re
         admin_id
     );
 
-    console.log(`📱 [Devices] Registered device: ${deviceId}`);
+    console.log(`[Devices] Registered device: ${deviceId}`);
 
     res.json({
         success: true,

@@ -5,12 +5,38 @@
  */
 
 import type { NextFunction, Request, Response } from 'express';
+import type { PoolClient } from 'pg';
 
 function uniq(items: string[]): string[] {
   return Array.from(new Set(items));
 }
 
-async function loadRolePermissions(client: import('pg').PoolClient, tenantId: string, roleSlug: string): Promise<string[]> {
+function normalizeRoleSlug(role: string): string {
+  if (role === 'tenant_admin') return 'store_admin';
+  return role;
+}
+
+function isMissingSchemaError(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('code' in error)) return false;
+  const code = (error as { code?: unknown }).code;
+  return code === '42703' /* undefined_column */ || code === '42P01' /* undefined_table */;
+}
+
+async function loadRolePermissionsV2(client: PoolClient, roleSlug: string): Promise<string[]> {
+  const result = await client.query<{ permission_slug: string }>(
+    `
+      select p.slug as permission_slug
+      from public.role_permissions rp
+      join public.roles r on r.id = rp.role_id
+      join public.permissions p on p.id = rp.permission_id
+      where r.slug = $1
+    `,
+    [roleSlug]
+  );
+  return result.rows.map((row) => row.permission_slug);
+}
+
+async function loadRolePermissionsLegacy(client: PoolClient, tenantId: string, roleSlug: string): Promise<string[]> {
   const result = await client.query<{ permission_slug: string }>(
     `
       select permission_slug
@@ -22,20 +48,45 @@ async function loadRolePermissions(client: import('pg').PoolClient, tenantId: st
   return result.rows.map((row) => row.permission_slug);
 }
 
+async function loadRolePermissions(client: PoolClient, tenantId: string, roleSlug: string): Promise<string[]> {
+  const normalized = normalizeRoleSlug(roleSlug);
+  try {
+    return await loadRolePermissionsV2(client, normalized);
+  } catch (error) {
+    if (!isMissingSchemaError(error)) throw error;
+    return loadRolePermissionsLegacy(client, tenantId, normalized);
+  }
+}
+
 async function loadUserOverrides(
-  client: import('pg').PoolClient,
+  client: PoolClient,
   tenantId: string,
   userId: string
 ): Promise<Array<{ permission_slug: string; granted: boolean }>> {
-  const result = await client.query<{ permission_slug: string; granted: boolean }>(
-    `
-      select permission_slug, granted
-      from public.user_custom_permissions
-      where tenant_id = $1 and user_id = $2
-    `,
-    [tenantId, userId]
-  );
-  return result.rows.map((row) => ({ permission_slug: row.permission_slug, granted: row.granted }));
+  try {
+    const result = await client.query<{ permission_slug: string; granted: boolean }>(
+      `
+        select p.slug as permission_slug, ucp.granted
+        from public.user_custom_permissions ucp
+        join public.permissions p on p.id = ucp.permission_id
+        where ucp.user_id = $1
+      `,
+      [userId]
+    );
+    return result.rows.map((row) => ({ permission_slug: row.permission_slug, granted: row.granted }));
+  } catch (error) {
+    if (!isMissingSchemaError(error)) throw error;
+
+    const result = await client.query<{ permission_slug: string; granted: boolean }>(
+      `
+        select permission_slug, granted
+        from public.user_custom_permissions
+        where tenant_id = $1 and user_id = $2
+      `,
+      [tenantId, userId]
+    );
+    return result.rows.map((row) => ({ permission_slug: row.permission_slug, granted: row.granted }));
+  }
 }
 
 async function resolveUserPermissions(req: Request): Promise<string[]> {
@@ -98,4 +149,3 @@ export function requireSuperAdmin() {
 }
 
 export default authorize;
-
