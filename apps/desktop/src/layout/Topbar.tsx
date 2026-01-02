@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Search } from '@/components/icons';
 import { useThemeStore } from '@/store/themeStore';
+import { ConnectionStatus } from '@/components/ConnectionStatus';
 
 export const Topbar = () => {
   const theme = useThemeStore((state) => state.theme);
@@ -29,6 +30,7 @@ export const Topbar = () => {
         <Button variant="ghost" size="sm" onClick={toggleTheme}>
           {theme === 'dark' ? 'Modo claro' : 'Modo oscuro'}
         </Button>
+        <ConnectionStatus />
         <Button size="sm">Nueva venta</Button>
       </div>
     </header>

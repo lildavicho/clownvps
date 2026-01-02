@@ -36,51 +36,49 @@ export function ConnectionStatus() {
   };
 
   return (
-    <div className="fixed right-4 top-4 z-50">
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleSync}
-              disabled={!isOnline || isSyncing}
-              className={cn('gap-2 px-2', !isOnline && 'opacity-70')}
-            >
-              <Badge variant={config.variant} className="gap-1 px-2 py-0.5">
-                {config.icon}
-                <span className="hidden sm:inline">{config.text}</span>
-              </Badge>
-              <div className={cn('h-2 w-2 rounded-full', wsConnected ? 'bg-success' : 'bg-muted')} />
-              {status === 'online' ? <Check className="hidden h-3 w-3 text-muted sm:block" /> : null}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-muted">Internet</span>
-                <span>{isOnline ? 'Online' : 'Offline'}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-muted">WebSocket</span>
-                <span>{wsConnected ? 'Conectado' : 'Desconectado'}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-muted">Última sync</span>
-                <span>{formatLastSync()}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-muted">Pendientes</span>
-                <span>{pendingSync}</span>
-              </div>
-              <div className="pt-2 text-[11px] text-muted">
-                Click para forzar sincronización manual.
-              </div>
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleSync}
+            disabled={!isOnline || isSyncing}
+            className={cn('gap-2 px-2', !isOnline && 'opacity-70')}
+          >
+            <Badge variant={config.variant} className="gap-1 px-2 py-0.5">
+              {config.icon}
+              <span className="hidden sm:inline">{config.text}</span>
+            </Badge>
+            <div className={cn('h-2 w-2 rounded-full', wsConnected ? 'bg-success' : 'bg-muted')} />
+            {status === 'online' ? <Check className="hidden h-3 w-3 text-muted sm:block" /> : null}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-muted">Internet</span>
+              <span>{isOnline ? 'Online' : 'Offline'}</span>
             </div>
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-    </div>
+            <div className="flex items-center justify-between">
+              <span className="text-muted">WebSocket</span>
+              <span>{wsConnected ? 'Conectado' : 'Desconectado'}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-muted">Última sync</span>
+              <span>{formatLastSync()}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-muted">Pendientes</span>
+              <span>{pendingSync}</span>
+            </div>
+            <div className="pt-2 text-[11px] text-muted">
+              Click para forzar sincronización manual.
+            </div>
+          </div>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   );
 }
 
