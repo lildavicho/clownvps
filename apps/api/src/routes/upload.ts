@@ -3,124 +3,102 @@
  * Handles image uploads to ImageKit
  */
 
-import { Router, Request, Response } from 'express';
-import multer, { FileFilterCallback } from 'multer';
+import { Router, Request, Response, NextFunction } from 'express';
+import multer from 'multer';
 import { uploadImage, deleteImage } from '../services/imagekitService.js';
+import { tenantAuth } from '../middleware/tenantAuth.js';
+import { authorize } from '../middleware/authorize.js';
 
+// Crear router
 const router = Router();
 
-// Configure multer for memory storage
+// Configurar multer
 const upload = multer({
     storage: multer.memoryStorage(),
     limits: {
-        fileSize: 10 * 1024 * 1024, // 10MB max
+        fileSize: 10 * 1024 * 1024 // 10MB max
     },
-    fileFilter: (
-        _req: Request,
-        file: Express.Multer.File,
-        cb: FileFilterCallback
-    ) => {
-        const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/jpg', 'image/gif'];
+    fileFilter: (req, file, cb) => {
+        const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/jpg'];
         if (allowedTypes.includes(file.mimetype)) {
             cb(null, true);
         } else {
-            cb(new Error('Solo se permiten imágenes (JPEG, PNG, WebP, GIF)'));
+            cb(new Error('Only images are allowed (JPEG, PNG, WebP)'));
         }
-    },
-});
-
-/**
- * POST /api/upload/product-image
- * Upload a product image to ImageKit
- */
-router.post('/product-image', upload.single('image'), async (req: Request, res: Response) => {
-    try {
-        const file = req.file as Express.Multer.File | undefined;
-
-        if (!file) {
-            res.status(400).json({
-                success: false,
-                error: 'No se proporcionó ninguna imagen',
-            });
-            return;
-        }
-
-        console.log('[Upload] 📤 Uploading product image:', {
-            filename: file.originalname,
-            size: `${(file.size / 1024).toFixed(2)} KB`,
-            mimetype: file.mimetype,
-        });
-
-        const result = await uploadImage(
-            file.buffer,
-            file.originalname,
-            'products'
-        );
-
-        console.log('[Upload] ✅ Image uploaded successfully:', result.url);
-
-        res.json({
-            success: true,
-            url: result.url,
-            fileId: result.fileId,
-            thumbnailUrl: result.thumbnailUrl,
-            name: result.name,
-            size: result.size,
-        });
-    } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : 'Error desconocido';
-        console.error('[Upload] ❌ Failed to upload image:', message);
-
-        res.status(500).json({
-            success: false,
-            error: 'Error al subir la imagen',
-            message,
-        });
     }
 });
 
-/**
- * DELETE /api/upload/product-image/:fileId
- * Delete a product image from ImageKit
- */
-router.delete('/product-image/:fileId', async (req: Request, res: Response) => {
-    try {
-        const { fileId } = req.params;
+// POST /api/upload/product-image
+router.post(
+    '/product-image',
+    tenantAuth,
+    authorize('create_products'),
+    upload.single('image'),
+    async (req: Request, res: Response, _next: NextFunction) => {
+        try {
+            if (!req.file) {
+                res.status(400).json({ error: 'No image file provided' });
+                return;
+            }
 
-        if (!fileId) {
-            res.status(400).json({
-                success: false,
-                error: 'Se requiere el ID del archivo',
+            console.log('[Upload] Uploading image to ImageKit:', {
+                filename: req.file.originalname,
+                size: `${(req.file.size / 1024).toFixed(2)} KB`,
+                mimetype: req.file.mimetype,
+                tenant: (req as any).tenant_id
             });
-            return;
+
+            const result = await uploadImage(
+                req.file.buffer,
+                req.file.originalname,
+                'products'
+            );
+
+            res.json({
+                success: true,
+                url: result.url,
+                fileId: result.fileId
+            });
+
+        } catch (error: any) {
+            console.error('[Upload] ❌ Error uploading image:', error);
+            res.status(500).json({
+                error: 'Failed to upload image',
+                message: error.message
+            });
         }
-
-        console.log('[Upload] 🗑️ Deleting product image:', fileId);
-
-        await deleteImage(fileId);
-
-        console.log('[Upload] ✅ Image deleted successfully');
-
-        res.json({
-            success: true,
-            message: 'Imagen eliminada correctamente',
-        });
-    } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : 'Error desconocido';
-        console.error('[Upload] ❌ Failed to delete image:', message);
-
-        res.status(500).json({
-            success: false,
-            error: 'Error al eliminar la imagen',
-            message,
-        });
     }
-});
+);
 
-/**
- * GET /api/upload/health
- * Check if ImageKit is configured
- */
+// DELETE /api/upload/product-image/:fileId
+router.delete(
+    '/product-image/:fileId',
+    tenantAuth,
+    authorize('delete_products'),
+    async (req: Request, res: Response, _next: NextFunction) => {
+        try {
+            const { fileId } = req.params;
+
+            console.log('[Upload] Deleting image from ImageKit:', fileId);
+
+            await deleteImage(fileId);
+
+            res.json({
+                success: true,
+                message: 'Image deleted successfully'
+            });
+
+        } catch (error: any) {
+            console.error('[Upload] ❌ Error deleting image:', error);
+            res.status(500).json({
+                error: 'Failed to delete image',
+                message: error.message
+            });
+        }
+    }
+);
+
+// GET /api/upload/health
 router.get('/health', (_req: Request, res: Response) => {
     const hasConfig = !!(
         process.env.IMAGEKIT_PUBLIC_KEY &&
