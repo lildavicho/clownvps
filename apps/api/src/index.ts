@@ -24,6 +24,8 @@ import pendingSalesRouter from './routes/pendingSales.js';
 import customersRouter from './routes/customers.js';
 import usersRouter from './routes/users.js';
 import devicesRouter from './routes/devices.js';
+import uploadRouter from './routes/upload.js';
+import { isImageKitConfigured } from './services/imagekitService.js';
 
 const app: express.Express = express();
 const httpServer = createServer(app);
@@ -134,6 +136,7 @@ app.use('/api/pending-sales', pendingSalesRouter);
 app.use('/api/customers', customersRouter);
 app.use('/api/users', usersRouter);
 app.use('/api/admin', devicesRouter);
+app.use('/api/upload', uploadRouter);
 
 // Root endpoint
 app.get('/', (req: Request, res: Response) => {
@@ -141,18 +144,18 @@ app.get('/', (req: Request, res: Response) => {
         name: '@clownvaps/api',
         version: '1.0.0',
         description: 'REST API for ClownVPS POS System',
-		endpoints: {
-			health: 'GET /health',
-			authLogin: 'POST /api/auth/login',
-			products: 'GET /api/products',
-			inventory: 'GET /api/inventory',
-			sales: 'POST /api/sales',
-			pendingSales: 'GET /api/pending-sales',
-			customers: 'GET /api/customers',
-			users: 'GET /api/users',
-			registerDevice: 'POST /api/admin/register-device',
-			reports: 'GET /api/reports/sales?from=YYYY-MM-DD&to=YYYY-MM-DD',
-		},
+        endpoints: {
+            health: 'GET /health',
+            authLogin: 'POST /api/auth/login',
+            products: 'GET /api/products',
+            inventory: 'GET /api/inventory',
+            sales: 'POST /api/sales',
+            pendingSales: 'GET /api/pending-sales',
+            customers: 'GET /api/customers',
+            users: 'GET /api/users',
+            registerDevice: 'POST /api/admin/register-device',
+            reports: 'GET /api/reports/sales?from=YYYY-MM-DD&to=YYYY-MM-DD',
+        },
         websocket: 'Socket.IO enabled on same port',
         documentation: 'See README.md for full API documentation',
     });
@@ -195,22 +198,23 @@ async function startServer() {
         const io = initWebSocketServer(httpServer);
         console.log('[Server] WebSocket server initialized');
 
-	        // Start listening (use httpServer instead of app.listen for Socket.IO)
-	        httpServer.listen(PORT, () => {
-	            console.log('');
-	            console.log('╔════════════════════════════════════════╗');
-	            console.log('║   🚀 ClownVPS API Server Running      ║');
-	            console.log('╚════════════════════════════════════════╝');
-	            console.log('');
-	            console.log(`📍 URL:         http://localhost:${PORT}`);
-	            console.log(`🏥 Health:      http://localhost:${PORT}/health`);
-	            console.log(`🔐 Login:       POST http://localhost:${PORT}/api/auth/login`);
-	            console.log(`🌍 Environment: ${NODE_ENV}`);
-	            console.log(`💾 Database:    ${dbConnected ? 'connected' : 'disconnected'}`);
-	            console.log('🔌 WebSocket:   enabled');
-	            console.log(`🔔 Firebase:    ${admin.apps.length > 0 ? 'configured' : 'disabled'}`);
-	            console.log('');
-	        });
+        // Start listening (use httpServer instead of app.listen for Socket.IO)
+        httpServer.listen(PORT, () => {
+            console.log('');
+            console.log('╔════════════════════════════════════════╗');
+            console.log('║   🚀 ClownVPS API Server Running      ║');
+            console.log('╚════════════════════════════════════════╝');
+            console.log('');
+            console.log(`📍 URL:         http://localhost:${PORT}`);
+            console.log(`🏥 Health:      http://localhost:${PORT}/health`);
+            console.log(`🔐 Login:       POST http://localhost:${PORT}/api/auth/login`);
+            console.log(`🌍 Environment: ${NODE_ENV}`);
+            console.log(`💾 Database:    ${dbConnected ? 'connected' : 'disconnected'}`);
+            console.log('🔌 WebSocket:   enabled');
+            console.log(`🔔 Firebase:    ${admin.apps.length > 0 ? 'configured' : 'disabled'}`);
+            console.log(`📷 ImageKit:    ${isImageKitConfigured() ? 'configured' : 'not configured'}`);
+            console.log('');
+        });
     } catch (error) {
         console.error('[Server] Failed to start:', error);
         process.exit(1);
