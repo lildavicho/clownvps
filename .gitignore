@@ -1,17 +1,47 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
 # Environment variables
 .env
 .env.local
-.env.development
 .env.production
+.env.development
 **/.env
-**/apps/*/.env
+**/.env.local
 
-# Firebase
-firebase-adminsdk-*.json
+# Firebase credentials
+firebase-credentials.json
+**/firebase-credentials.json
 
-# Tauri
-**/src-tauri/target/
-**/src-tauri/WixTools/
+# Build outputs
+dist/
+build/
+out/
+.next/
 
-# Dependencies
-node_modules/
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Lock files (pnpm monorepo uses pnpm-lock.yaml at root)
+package-lock.json
+yarn.lock
+
+# SQLite
+*.db
+*.sqlite
+*.sqlite3

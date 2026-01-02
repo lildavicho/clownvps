@@ -7,7 +7,7 @@ import { getSessionContext } from '@/sync/session';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
-interface ApiResponse<T> {
+export interface ApiResponse<T> {
     success: boolean;
     data?: T;
     error?: string;
@@ -21,6 +21,45 @@ interface RequestOptions {
     headers?: Record<string, string>;
 }
 
+export class ApiRequestError extends Error {
+    public readonly status: number;
+    public readonly data: unknown;
+
+    constructor(message: string, status: number, data: unknown) {
+        super(message);
+        this.name = 'ApiRequestError';
+        this.status = status;
+        this.data = data;
+    }
+}
+
+function dispatchUnauthorized(): void {
+    try {
+        window.dispatchEvent(new CustomEvent('auth:unauthorized'));
+    } catch {
+        // ignore
+    }
+}
+
+function parseJsonSafely(text: string): unknown {
+    if (!text) return null;
+    try {
+        return JSON.parse(text) as unknown;
+    } catch {
+        return text;
+    }
+}
+
+function extractErrorMessage(data: unknown): string | null {
+    if (!data) return null;
+    if (typeof data === 'string') return data;
+    if (typeof data !== 'object') return null;
+    const obj = data as Record<string, unknown>;
+    if (typeof obj.error === 'string' && obj.error.trim()) return obj.error;
+    if (typeof obj.message === 'string' && obj.message.trim()) return obj.message;
+    return null;
+}
+
 /**
  * Base fetch wrapper with error handling
  */
@@ -28,6 +67,7 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     const { method = 'GET', body, headers = {} } = options;
 
     const session = getSessionContext();
+    const url = `${API_BASE_URL}${endpoint}`;
 
     const config: RequestInit = {
         method,
@@ -48,15 +88,59 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
         config.body = JSON.stringify(body);
     }
 
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, config);
-    const data = await response.json();
+    let response: Response;
+    try {
+        response = await fetch(url, config);
+    } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new ApiRequestError(
+            `Error de conexion. Verifica que la API este corriendo en ${API_BASE_URL}`,
+            0,
+            { error: message, url }
+        );
+    }
+    const text = await response.text().catch(() => '');
+    const data = parseJsonSafely(text);
 
     if (!response.ok) {
-        throw new Error(data.error || data.message || 'Error en la solicitud');
+        if (response.status === 401) {
+            dispatchUnauthorized();
+        }
+        const message = extractErrorMessage(data) || `HTTP ${response.status}`;
+        throw new ApiRequestError(message, response.status, data);
     }
 
-    return data;
+    return data as T;
 }
+
+// ============================================================================
+// AUTH
+// ============================================================================
+
+export type AuthLoginResponse =
+    | {
+          success: true;
+          token: string;
+          user: {
+              id: string;
+              email: string;
+              full_name?: string | null;
+              tenant_id: string;
+              branch_id?: string | null;
+              role: string;
+              permissions: string[];
+          };
+      }
+    | {
+          success: false;
+          error: string;
+          tenants?: Array<{ tenant_id: string; role: string; branch_id: string | null }>;
+      };
+
+export const auth = {
+    login: (data: { email: string; password: string; tenant_id?: string; branch_id?: string }) =>
+        request<AuthLoginResponse>('/api/auth/login', { method: 'POST', body: data }),
+};
 
 // ============================================================================
 // PRODUCTS
@@ -223,10 +307,79 @@ export interface InventoryItem {
 
 export const inventory = {
     getAll: () => request<ApiResponse<InventoryItem[]>>('/api/inventory'),
-    updateStock: (variantId: string, stock: number) => request<ApiResponse<void>>(`/api/inventory/${variantId}`, {
-        method: 'PATCH',
-        body: { stock },
-    }),
+    updateStock: (variantId: string, data: { quantity: number; type: 'add' | 'subtract' | 'set'; reason?: string }) =>
+        request<ApiResponse<void>>(`/api/inventory/${variantId}`, {
+            method: 'PUT',
+            body: data,
+        }),
+};
+
+// ============================================================================
+// CUSTOMERS
+// ============================================================================
+
+export interface Customer {
+    id: string;
+    tenant_id: string;
+    name: string;
+    phone: string | null;
+    email: string | null;
+    address: string | null;
+}
+
+export interface CreateCustomerData {
+    name: string;
+    phone?: string;
+    email?: string;
+    address?: string;
+}
+
+export const customers = {
+    list: (params?: { search?: string; limit?: number; offset?: number }) => {
+        const search = new URLSearchParams();
+        if (params?.search) search.set('search', params.search);
+        if (typeof params?.limit === 'number') search.set('limit', String(params.limit));
+        if (typeof params?.offset === 'number') search.set('offset', String(params.offset));
+        const qs = search.toString();
+        return request<ApiResponse<Customer[]>>(`/api/customers${qs ? `?${qs}` : ''}`);
+    },
+    create: (data: CreateCustomerData) => request<ApiResponse<Customer>>('/api/customers', { method: 'POST', body: data }),
+    update: (id: string, data: Partial<CreateCustomerData>) =>
+        request<ApiResponse<Customer>>(`/api/customers/${id}`, { method: 'PUT', body: data }),
+    delete: (id: string) => request<ApiResponse<void>>(`/api/customers/${id}`, { method: 'DELETE' }),
+};
+
+// ============================================================================
+// USERS
+// ============================================================================
+
+export interface TenantUser {
+    id: string;
+    email: string;
+    full_name: string | null;
+    is_active: boolean;
+    role: string;
+    branch_id: string | null;
+}
+
+export interface CreateTenantUserData {
+    email: string;
+    password: string;
+    full_name?: string;
+    role: string;
+    branch_id?: string;
+}
+
+export const users = {
+    list: () => request<ApiResponse<TenantUser[]>>('/api/users'),
+    create: (data: CreateTenantUserData) => request<ApiResponse<TenantUser>>('/api/users', { method: 'POST', body: data }),
+    update: (id: string, data: { full_name?: string; is_active?: boolean }) =>
+        request<ApiResponse<TenantUser>>(`/api/users/${id}`, { method: 'PUT', body: data }),
+    delete: (id: string) => request<ApiResponse<void>>(`/api/users/${id}`, { method: 'DELETE' }),
+    updateRole: (id: string, role: string) =>
+        request<ApiResponse<void>>(`/api/users/${id}/role`, { method: 'PUT', body: { role } }),
+    setPermission: (id: string, data: { permission_slug: string; granted: boolean }) =>
+        request<ApiResponse<void>>(`/api/users/${id}/permissions`, { method: 'POST', body: data }),
 };
 
 // ============================================================================
@@ -239,10 +392,13 @@ export const health = {
 
 // Export as namespace
 export const api = {
+    auth,
     products,
     pendingSales,
     sales,
     inventory,
+    customers,
+    users,
     health,
 };
 

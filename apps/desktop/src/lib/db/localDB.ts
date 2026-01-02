@@ -1,27 +1,18 @@
 /**
- * Local persistence for Offline-First (renderer-safe).
+ * Local Offline-First DB
  *
- * This implementation uses `localStorage` so it works reliably in the renderer process.
- * The interface is intentionally shaped like a local DB module so it can be swapped to a
- * real embedded SQLite implementation later without rewriting the sync engine.
+ * Electron renderer-safe implementation backed by SQL.js (SQLite in WASM),
+ * persisted to disk via Electron IPC (see `apps/desktop/src/db/db.ts`).
  */
 
-import type { Product as ApiProduct } from '../api';
+import type { Database as SqlJsDatabase } from "sql.js";
 
-// Storage key prefix
-let STORAGE_PREFIX = 'clownvps_default_';
+import { getDb } from "@/db";
+import type { Product as ApiProduct } from "@/lib/api";
 
-export type Database = {
-  engine: 'localStorage';
-};
+export type Database = SqlJsDatabase;
 
-const DB_INSTANCE: Database = { engine: 'localStorage' };
-
-export function getDB(): Database {
-  return DB_INSTANCE;
-}
-
-export interface SyncOperation {
+export type SyncOperation = {
   id: string;
   operation: string;
   endpoint: string;
@@ -32,29 +23,20 @@ export interface SyncOperation {
   sync_attempts: number;
   priority: number;
   last_error?: string;
-  last_attempt_at?: number;
-}
+};
 
-export interface InventoryItem {
+export type SyncOperationInput = Omit<SyncOperation, "id" | "created_at" | "synced" | "sync_attempts" | "last_error"> & {
+  priority?: number;
+};
+
+export type InventoryItem = {
   variant_id: string;
   stock: number;
-}
+};
 
 export type Product = ApiProduct;
 
-type CachedProduct = {
-  id: string;
-  data: string;
-  last_synced: number;
-};
-
-type CachedInventory = {
-  variant_id: string;
-  stock: number;
-  last_synced: number;
-};
-
-export interface PendingSyncSale {
+export type PendingSyncSale = {
   id: string;
   data: string;
   created_at: number;
@@ -62,36 +44,133 @@ export interface PendingSyncSale {
   sync_attempts: number;
   last_error?: string;
   priority: number;
-  last_attempt_at?: number;
-}
+};
 
-export function initLocalDB(tenantId?: string): void {
-  if (tenantId && tenantId.length > 0) {
-    STORAGE_PREFIX = `clownvps_${tenantId}_`;
-  }
+type DbHandle = Awaited<ReturnType<typeof getDb>>;
 
-  if (!localStorage.getItem(`${STORAGE_PREFIX}products_cache`)) {
-    localStorage.setItem(`${STORAGE_PREFIX}products_cache`, JSON.stringify([]));
-  }
-  if (!localStorage.getItem(`${STORAGE_PREFIX}inventory_cache`)) {
-    localStorage.setItem(`${STORAGE_PREFIX}inventory_cache`, JSON.stringify([]));
-  }
-  if (!localStorage.getItem(`${STORAGE_PREFIX}sales_pending_sync`)) {
-    localStorage.setItem(`${STORAGE_PREFIX}sales_pending_sync`, JSON.stringify([]));
-  }
-  if (!localStorage.getItem(`${STORAGE_PREFIX}sync_queue`)) {
-    localStorage.setItem(`${STORAGE_PREFIX}sync_queue`, JSON.stringify([]));
-  }
-  if (!localStorage.getItem(`${STORAGE_PREFIX}sync_metadata`)) {
-    localStorage.setItem(`${STORAGE_PREFIX}sync_metadata`, JSON.stringify({}));
-  }
-}
+let handle: DbHandle | null = null;
+let initInFlight: Promise<void> | null = null;
+let activeTenantId: string | null = null;
 
 function generateId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
   return `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+}
+
+function toNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function toString(value: unknown): string | null {
+  if (typeof value === "string") return value;
+  return null;
+}
+
+function asRow(obj: unknown): Record<string, unknown> | null {
+  if (!obj || typeof obj !== "object") return null;
+  return obj as Record<string, unknown>;
+}
+
+function ensureReady(): DbHandle {
+  if (!handle) {
+    throw new Error("Local DB not initialized yet. Call initLocalDB() first.");
+  }
+  return handle;
+}
+
+function ensureTables(h: DbHandle): void {
+  h.run(
+    `
+      create table if not exists products_cache (
+        id text primary key,
+        data text not null,
+        last_synced integer not null
+      );
+    `
+  );
+
+  h.run(
+    `
+      create table if not exists inventory_cache (
+        variant_id text primary key,
+        stock real not null,
+        last_synced integer not null
+      );
+    `
+  );
+
+  h.run(
+    `
+      create table if not exists sales_pending_sync (
+        id text primary key,
+        data text not null,
+        created_at integer not null,
+        synced integer not null default 0,
+        sync_attempts integer not null default 0,
+        last_error text,
+        priority integer not null default 1
+      );
+    `
+  );
+
+  h.run(
+    `
+      create table if not exists sync_queue (
+        id text primary key,
+        operation text not null,
+        endpoint text not null,
+        method text not null,
+        payload text not null,
+        created_at integer not null,
+        synced integer not null default 0,
+        sync_attempts integer not null default 0,
+        priority integer not null default 1,
+        last_error text
+      );
+    `
+  );
+
+  h.run(
+    `
+      create table if not exists sync_metadata (
+        key text primary key,
+        value text not null,
+        updated_at integer not null
+      );
+    `
+  );
+
+  h.run(`create index if not exists idx_sales_pending_sync_unsynced on sales_pending_sync(synced, priority, created_at);`);
+  h.run(`create index if not exists idx_sync_queue_unsynced on sync_queue(synced, priority, created_at);`);
+}
+
+export function initLocalDB(tenantId: string): void {
+  const nextTenantId = tenantId.trim();
+  if (handle && activeTenantId === nextTenantId) return;
+  if (initInFlight) return;
+
+  initInFlight = (async () => {
+    activeTenantId = nextTenantId;
+
+    await window.electronAPI?.setTenantId?.(nextTenantId).catch(() => null);
+
+    const h = await getDb();
+    handle = h;
+    ensureTables(h);
+  })().finally(() => {
+    initInFlight = null;
+  });
+}
+
+export function getDB(): Database {
+  return ensureReady().db;
 }
 
 // =============================================================================
@@ -99,68 +178,85 @@ function generateId(): string {
 // =============================================================================
 
 export function updateProductsCache(products: Product[]): void {
+  const h = ensureReady();
   const now = Date.now();
-  const cache: CachedProduct[] = products.map((product) => ({
-    id: product.id,
-    data: JSON.stringify(product),
-    last_synced: now,
-  }));
 
-  localStorage.setItem(`${STORAGE_PREFIX}products_cache`, JSON.stringify(cache));
-  localStorage.setItem(
-    `${STORAGE_PREFIX}sync_metadata`,
-    JSON.stringify({
-      ...getSyncMetadata(),
-      products_last_sync: now,
-    })
+  h.transaction(() => {
+    h.run("delete from products_cache;");
+    for (const product of products) {
+      h.run("insert into products_cache (id, data, last_synced) values (?, ?, ?);", [
+        product.id,
+        JSON.stringify(product),
+        now,
+      ]);
+    }
+  });
+
+  h.run(
+    "insert into sync_metadata (key, value, updated_at) values (?, ?, ?) on conflict(key) do update set value=excluded.value, updated_at=excluded.updated_at;",
+    ["products_last_sync", String(now), now]
   );
 }
 
 export function getProductsCache(): Product[] {
-  try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}products_cache`);
-    if (!raw) return [];
-    const cache: CachedProduct[] = JSON.parse(raw) as CachedProduct[];
-    return cache.map((item) => JSON.parse(item.data) as Product);
-  } catch {
-    return [];
+  const h = ensureReady();
+  const rows = h.all("select data from products_cache order by last_synced desc;");
+  const products: Product[] = [];
+
+  for (const rowUnknown of rows) {
+    const row = asRow(rowUnknown);
+    const data = row ? toString(row.data) : null;
+    if (!data) continue;
+    try {
+      products.push(JSON.parse(data) as Product);
+    } catch {
+      // ignore bad rows
+    }
   }
+
+  return products;
 }
 
 // =============================================================================
 // INVENTORY CACHE
 // =============================================================================
 
-export function updateInventoryCache(inventory: InventoryItem[]): void {
+export function updateInventoryCache(items: InventoryItem[]): void {
+  const h = ensureReady();
   const now = Date.now();
-  const cache: CachedInventory[] = inventory.map((item) => ({
-    variant_id: item.variant_id,
-    stock: item.stock,
-    last_synced: now,
-  }));
 
-  localStorage.setItem(`${STORAGE_PREFIX}inventory_cache`, JSON.stringify(cache));
-  localStorage.setItem(
-    `${STORAGE_PREFIX}sync_metadata`,
-    JSON.stringify({
-      ...getSyncMetadata(),
-      inventory_last_sync: now,
-    })
+  h.transaction(() => {
+    h.run("delete from inventory_cache;");
+    for (const item of items) {
+      h.run("insert into inventory_cache (variant_id, stock, last_synced) values (?, ?, ?);", [
+        item.variant_id,
+        item.stock,
+        now,
+      ]);
+    }
+  });
+
+  h.run(
+    "insert into sync_metadata (key, value, updated_at) values (?, ?, ?) on conflict(key) do update set value=excluded.value, updated_at=excluded.updated_at;",
+    ["inventory_last_sync", String(now), now]
   );
 }
 
 export function getInventoryCache(): InventoryItem[] {
-  try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}inventory_cache`);
-    if (!raw) return [];
-    const cache: CachedInventory[] = JSON.parse(raw) as CachedInventory[];
-    return cache.map((item) => ({
-      variant_id: item.variant_id,
-      stock: item.stock,
-    }));
-  } catch {
-    return [];
+  const h = ensureReady();
+  const rows = h.all("select variant_id, stock from inventory_cache;");
+  const items: InventoryItem[] = [];
+
+  for (const rowUnknown of rows) {
+    const row = asRow(rowUnknown);
+    if (!row) continue;
+    const variantId = toString(row.variant_id);
+    const stock = toNumber(row.stock);
+    if (!variantId || stock === null) continue;
+    items.push({ variant_id: variantId, stock });
   }
+
+  return items;
 }
 
 // =============================================================================
@@ -168,172 +264,204 @@ export function getInventoryCache(): InventoryItem[] {
 // =============================================================================
 
 export function saveSaleOffline(saleData: unknown): string {
+  const h = ensureReady();
   const id = generateId();
-  const pending: PendingSyncSale = {
-    id,
-    data: JSON.stringify(saleData),
-    created_at: Date.now(),
-    synced: false,
-    sync_attempts: 0,
-    priority: 1,
-  };
+  const createdAt = Date.now();
 
-  const existing = getPendingSales();
-  existing.push(pending);
-  localStorage.setItem(`${STORAGE_PREFIX}sales_pending_sync`, JSON.stringify(existing));
+  h.run(
+    `
+      insert into sales_pending_sync (id, data, created_at, synced, sync_attempts, last_error, priority)
+      values (?, ?, ?, 0, 0, null, 1);
+    `,
+    [id, JSON.stringify(saleData), createdAt]
+  );
+
   return id;
 }
 
-export function getPendingSales(): PendingSyncSale[] {
-  try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}sales_pending_sync`);
-    if (!raw) return [];
-    return JSON.parse(raw) as PendingSyncSale[];
-  } catch {
-    return [];
+export function getUnsyncedSales(limit: number = 50): PendingSyncSale[] {
+  const h = ensureReady();
+  const rows = h.all(
+    `
+      select id, data, created_at, synced, sync_attempts, last_error, priority
+      from sales_pending_sync
+      where synced = 0 and sync_attempts < 5
+      order by priority asc, created_at asc
+      limit ?;
+    `,
+    [limit]
+  );
+
+  const sales: PendingSyncSale[] = [];
+  for (const rowUnknown of rows) {
+    const row = asRow(rowUnknown);
+    if (!row) continue;
+    const id = toString(row.id);
+    const data = toString(row.data);
+    const created_at = toNumber(row.created_at);
+    const syncedNum = toNumber(row.synced);
+    const sync_attempts = toNumber(row.sync_attempts);
+    const priority = toNumber(row.priority);
+    const last_error = toString(row.last_error);
+
+    if (!id || !data || created_at === null || syncedNum === null || sync_attempts === null || priority === null) continue;
+
+    sales.push({
+      id,
+      data,
+      created_at,
+      synced: syncedNum === 1,
+      sync_attempts,
+      priority,
+      ...(last_error ? { last_error } : {}),
+    });
   }
+  return sales;
 }
 
-export function getUnsyncedSales(): PendingSyncSale[] {
-  return getPendingSales().filter((sale) => !sale.synced && sale.sync_attempts < 5);
+export function getPendingSalesCount(): number {
+  const h = ensureReady();
+  const rowUnknown = h.get("select count(*) as count from sales_pending_sync where synced = 0 and sync_attempts < 5;");
+  const row = asRow(rowUnknown);
+  const count = row ? toNumber(row.count) : null;
+  return count === null ? 0 : Math.max(0, Math.trunc(count));
 }
 
 export function markSaleAsSynced(id: string): void {
-  const sales = getPendingSales();
-  const index = sales.findIndex((s) => s.id === id);
-
-  if (index >= 0) {
-    const sale = sales[index];
-    if (!sale) return;
-    sale.synced = true;
-    localStorage.setItem(`${STORAGE_PREFIX}sales_pending_sync`, JSON.stringify(sales));
-  }
+  const h = ensureReady();
+  h.run("update sales_pending_sync set synced = 1 where id = ?;", [id]);
 }
 
 export function incrementSaleSyncAttempts(id: string, error: string): void {
-  const sales = getPendingSales();
-  const index = sales.findIndex((s) => s.id === id);
-
-  if (index >= 0) {
-    const sale = sales[index];
-    if (!sale) return;
-    sale.sync_attempts += 1;
-    sale.last_error = error;
-    sale.last_attempt_at = Date.now();
-    localStorage.setItem(`${STORAGE_PREFIX}sales_pending_sync`, JSON.stringify(sales));
-  }
+  const h = ensureReady();
+  h.run(
+    "update sales_pending_sync set sync_attempts = sync_attempts + 1, last_error = ? where id = ?;",
+    [error, id]
+  );
 }
 
 // =============================================================================
 // SYNC QUEUE (Generic operations)
 // =============================================================================
 
-export function addToSyncQueue(operation: Omit<SyncOperation, 'id' | 'created_at' | 'synced' | 'sync_attempts'>): void {
-  const item: SyncOperation = {
-    id: generateId(),
-    ...operation,
-    created_at: Date.now(),
-    synced: false,
-    sync_attempts: 0,
-  };
+export function addToSyncQueue(operation: SyncOperationInput): void {
+  const h = ensureReady();
+  const id = generateId();
+  const createdAt = Date.now();
+  const priority = typeof operation.priority === "number" && Number.isFinite(operation.priority) ? operation.priority : 1;
 
-  const queue = getSyncQueue();
-  queue.push(item);
-  localStorage.setItem(`${STORAGE_PREFIX}sync_queue`, JSON.stringify(queue));
+  h.run(
+    `
+      insert into sync_queue (id, operation, endpoint, method, payload, created_at, synced, sync_attempts, priority, last_error)
+      values (?, ?, ?, ?, ?, ?, 0, 0, ?, null);
+    `,
+    [id, operation.operation, operation.endpoint, operation.method, operation.payload, createdAt, priority]
+  );
 }
 
-export function getSyncQueue(): SyncOperation[] {
-  try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}sync_queue`);
-    if (!raw) return [];
-    return JSON.parse(raw) as SyncOperation[];
-  } catch {
-    return [];
-  }
-}
+export function getSyncQueue(limit: number = 10): SyncOperation[] {
+  const h = ensureReady();
+  const rows = h.all(
+    `
+      select id, operation, endpoint, method, payload, created_at, synced, sync_attempts, priority, last_error
+      from sync_queue
+      where synced = 0 and sync_attempts < 5
+      order by priority asc, created_at asc
+      limit ?;
+    `,
+    [limit]
+  );
 
-export function getUnsyncedOperations(): SyncOperation[] {
-  return getSyncQueue()
-    .filter((op) => !op.synced && op.sync_attempts < 5)
-    .sort((a, b) => {
-      if (a.priority !== b.priority) return a.priority - b.priority;
-      return a.created_at - b.created_at;
+  const ops: SyncOperation[] = [];
+  for (const rowUnknown of rows) {
+    const row = asRow(rowUnknown);
+    if (!row) continue;
+
+    const id = toString(row.id);
+    const operation = toString(row.operation);
+    const endpoint = toString(row.endpoint);
+    const method = toString(row.method);
+    const payload = toString(row.payload);
+    const created_at = toNumber(row.created_at);
+    const syncedNum = toNumber(row.synced);
+    const sync_attempts = toNumber(row.sync_attempts);
+    const priority = toNumber(row.priority);
+    const last_error = toString(row.last_error);
+
+    if (!id || !operation || !endpoint || !method || !payload) continue;
+    if (created_at === null || syncedNum === null || sync_attempts === null || priority === null) continue;
+
+    ops.push({
+      id,
+      operation,
+      endpoint,
+      method,
+      payload,
+      created_at,
+      synced: syncedNum === 1,
+      sync_attempts,
+      priority,
+      ...(last_error ? { last_error } : {}),
     });
+  }
+
+  return ops;
+}
+
+export function getPendingOperationsCount(): number {
+  const h = ensureReady();
+  const rowUnknown = h.get("select count(*) as count from sync_queue where synced = 0 and sync_attempts < 5;");
+  const row = asRow(rowUnknown);
+  const count = row ? toNumber(row.count) : null;
+  return count === null ? 0 : Math.max(0, Math.trunc(count));
 }
 
 export function markAsSynced(id: string): void {
-  const queue = getSyncQueue();
-  const index = queue.findIndex((op) => op.id === id);
-
-  if (index >= 0) {
-    const op = queue[index];
-    if (!op) return;
-    op.synced = true;
-    localStorage.setItem(`${STORAGE_PREFIX}sync_queue`, JSON.stringify(queue));
-  }
+  const h = ensureReady();
+  h.run("update sync_queue set synced = 1 where id = ?;", [id]);
 }
 
 export function incrementSyncAttempts(id: string, error: string): void {
-  const queue = getSyncQueue();
-  const index = queue.findIndex((op) => op.id === id);
-
-  if (index >= 0) {
-    const op = queue[index];
-    if (!op) return;
-    op.sync_attempts += 1;
-    op.last_error = error;
-    op.last_attempt_at = Date.now();
-    localStorage.setItem(`${STORAGE_PREFIX}sync_queue`, JSON.stringify(queue));
-  }
+  const h = ensureReady();
+  h.run("update sync_queue set sync_attempts = sync_attempts + 1, last_error = ? where id = ?;", [error, id]);
 }
 
 // =============================================================================
-// SYNC METADATA
+// METADATA
 // =============================================================================
-
-export function getSyncMetadata(): Record<string, unknown> {
-  try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}sync_metadata`);
-    if (!raw) return {};
-    return JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-}
-
-export function updateSyncMetadata(key: string, value: unknown): void {
-  const metadata = getSyncMetadata();
-  metadata[key] = value;
-  localStorage.setItem(`${STORAGE_PREFIX}sync_metadata`, JSON.stringify(metadata));
-}
 
 export function getLastSyncTime(): number | null {
-  const metadata = getSyncMetadata();
-  return typeof metadata.last_full_sync === 'number' ? metadata.last_full_sync : null;
+  const h = ensureReady();
+  const rowUnknown = h.get("select value from sync_metadata where key = ? limit 1;", ["last_full_sync"]);
+  const row = asRow(rowUnknown);
+  if (!row) return null;
+  const raw = toString(row.value);
+  const parsed = raw ? Number(raw) : NaN;
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 export function setLastSyncTime(timestamp: number): void {
-  updateSyncMetadata('last_full_sync', timestamp);
+  const h = ensureReady();
+  const now = Date.now();
+  h.run(
+    "insert into sync_metadata (key, value, updated_at) values (?, ?, ?) on conflict(key) do update set value=excluded.value, updated_at=excluded.updated_at;",
+    ["last_full_sync", String(timestamp), now]
+  );
 }
 
 // =============================================================================
-// STATS
+// MAINTENANCE
 // =============================================================================
 
-export function getPendingSyncCount(): number {
-  return getUnsyncedSales().length + getUnsyncedOperations().length;
-}
-
-export function clearAllData(): void {
-  localStorage.removeItem(`${STORAGE_PREFIX}products_cache`);
-  localStorage.removeItem(`${STORAGE_PREFIX}inventory_cache`);
-  localStorage.removeItem(`${STORAGE_PREFIX}sales_pending_sync`);
-  localStorage.removeItem(`${STORAGE_PREFIX}sync_queue`);
-  localStorage.removeItem(`${STORAGE_PREFIX}sync_metadata`);
-}
-
-export function clearCache(): void {
-  clearAllData();
+export function clearAllCache(): void {
+  const h = ensureReady();
+  h.transaction(() => {
+    h.run("delete from products_cache;");
+    h.run("delete from inventory_cache;");
+    h.run("delete from sales_pending_sync;");
+    h.run("delete from sync_queue;");
+    h.run("delete from sync_metadata;");
+  });
 }
 
 export const localDB = {
@@ -342,23 +470,20 @@ export const localDB = {
   saveSaleOffline,
   addToSyncQueue,
   getSyncQueue,
+  getPendingOperationsCount,
   markAsSynced,
+  incrementSyncAttempts,
   updateInventoryCache,
   getInventoryCache,
   updateProductsCache,
   getProductsCache,
   getUnsyncedSales,
+  getPendingSalesCount,
   markSaleAsSynced,
   incrementSaleSyncAttempts,
-  getUnsyncedOperations,
-  incrementSyncAttempts,
-  getPendingSyncCount,
+  clearAllCache,
   getLastSyncTime,
   setLastSyncTime,
-  getSyncMetadata,
-  updateSyncMetadata,
-  clearAllData,
-  clearCache,
 };
 
 export default localDB;

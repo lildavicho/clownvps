@@ -8,7 +8,7 @@
     "dev": "concurrently -n main,renderer,electron -c magenta,cyan,green \"pnpm run dev:electron:watch\" \"pnpm run dev:renderer\" \"pnpm run dev:electron\"",
     "dev:renderer": "vite",
     "dev:electron:watch": "tsc -p tsconfig.electron.json --watch",
-    "dev:electron": "wait-on dist-electron/main.js tcp:5173 && electron dist-electron/main.js",
+    "dev:electron": "node scripts/ensure-electron.cjs && wait-on dist-electron/main.js tcp:5173 && electron dist-electron/main.js",
     "build": "pnpm run build:electron && pnpm run build:renderer",
     "build:renderer": "vite build",
     "build:electron": "tsc -p tsconfig.electron.json",

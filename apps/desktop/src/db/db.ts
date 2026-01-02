@@ -195,3 +195,16 @@ export const getDb = async () => {
   }
   return dbPromise;
 };
+
+export const resetDb = async (): Promise<void> => {
+  if (!dbPromise) return;
+  try {
+    const handle = await dbPromise;
+    await handle.saveNow().catch(() => null);
+    handle.db.close();
+  } catch {
+    // ignore
+  } finally {
+    dbPromise = null;
+  }
+};

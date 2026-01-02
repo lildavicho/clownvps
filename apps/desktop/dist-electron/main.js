@@ -6,10 +6,18 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 let mainWindow = null;
 const devServerUrl = process.env.VITE_DEV_SERVER_URL ?? (app.isPackaged ? null : "http://localhost:5173");
-const dbFileName = "local.db";
+let currentTenantId = null;
+const sanitizeTenantId = (tenantId) => {
+    return tenantId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
+};
+const getDbFileName = () => {
+    if (!currentTenantId)
+        return "clownvps_default.db";
+    return `clownvps_${sanitizeTenantId(currentTenantId)}.db`;
+};
 const getDbPath = () => {
-    const dataDir = path.join(app.getPath("appData"), app.getName(), "data");
-    return path.join(dataDir, dbFileName);
+    const dataDir = path.join(app.getPath("userData"), "data");
+    return path.join(dataDir, getDbFileName());
 };
 const ensureDbDir = async () => {
     const dbPath = getDbPath();
@@ -49,6 +57,11 @@ app.on("window-all-closed", () => {
 });
 ipcMain.handle("app:ping", () => "pong");
 ipcMain.handle("db:getPath", () => getDbPath());
+ipcMain.handle("db:setTenant", async (_event, tenantId) => {
+    currentTenantId = typeof tenantId === "string" && tenantId.trim().length > 0 ? tenantId.trim() : null;
+    await ensureDbDir();
+    return getDbPath();
+});
 ipcMain.handle("db:load", async () => {
     const dbPath = getDbPath();
     try {

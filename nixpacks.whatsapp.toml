@@ -1,0 +1,11 @@
+[phases.setup]
+nixPkgs = ["nodejs_20", "pnpm-9_x"]
+
+[phases.install]
+cmds = ["pnpm install --frozen-lockfile --prod=false"]
+
+[phases.build]
+cmds = ["pnpm --filter @clownvaps/whatsapp-brain build"]
+
+[start]
+cmd = "node apps/whatsapp-brain/dist/index.js"

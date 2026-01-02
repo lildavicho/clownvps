@@ -11,6 +11,7 @@ declare module "sql.js" {
     exec: (sql: string) => void;
     prepare: (sql: string) => SqlJsStatement;
     export: () => Uint8Array;
+    close: () => void;
   };
 
   export type SqlJsInitConfig = {

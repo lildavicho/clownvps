@@ -6,14 +6,14 @@ import { AppShell } from "./layout/AppShell";
 import { PageTransition } from "./components/PageTransition";
 import { ToastProvider } from "./components/ui/toast";
 import { useTheme } from "./hooks/useTheme";
-import { useAuthStore } from "./store/authStore";
-import { getDb } from "./db";
 import { Loader2 } from "./components/icons";
 import { startSyncWorker } from "./sync";
-import { initWebSocketClient } from "./lib/websocket/client";
+import { disconnectWebSocket, initWebSocketClient } from "./lib/websocket/client";
 import { startAutoSync, stopAutoSync } from "./lib/sync/syncEngine";
 import { initFirebase, listenForNotifications, registerForPushNotifications } from "./lib/notifications/firebase";
 import { getSessionContext } from "./sync/session";
+import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { ProtectedRoute } from "./components/ProtectedRoute";
 
 const LoginPage = lazy(() => import("./pages/LoginPage").then((m) => ({ default: m.LoginPage })));
 const DashboardPage = lazy(() => import("./pages/DashboardPage").then((m) => ({ default: m.DashboardPage })));
@@ -25,6 +25,9 @@ const SalesPage = lazy(() => import("./pages/SalesPage").then((m) => ({ default:
 const PendingSalesPage = lazy(() => import("./pages/PendingSalesPage").then((m) => ({ default: m.PendingSalesPage })));
 const ReportsPage = lazy(() => import("./pages/ReportsPage").then((m) => ({ default: m.ReportsPage })));
 const SettingsPage = lazy(() => import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
+const CustomersPage = lazy(() => import("./pages/CustomersPage").then((m) => ({ default: m.CustomersPage })));
+const UsersPage = lazy(() => import("./pages/UsersPage").then((m) => ({ default: m.UsersPage })));
+const SuperAdminDashboard = lazy(() => import("./pages/SuperAdminDashboard").then((m) => ({ default: m.SuperAdminDashboard })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -43,16 +46,6 @@ const LoadingSpinner = () => (
     </div>
   </div>
 );
-
-const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-
-  if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
-  }
-
-  return <>{children}</>;
-};
 
 const AnimatedRoutes = () => {
   const location = useLocation();
@@ -105,7 +98,9 @@ const AnimatedRoutes = () => {
               path="/inventory"
               element={
                 <PageTransition>
-                  <InventoryPage />
+                  <ProtectedRoute permission="view_inventory">
+                    <InventoryPage />
+                  </ProtectedRoute>
                 </PageTransition>
               }
             />
@@ -113,7 +108,9 @@ const AnimatedRoutes = () => {
               path="/pos"
               element={
                 <PageTransition>
-                  <PosPage />
+                  <ProtectedRoute permission="create_sales">
+                    <PosPage />
+                  </ProtectedRoute>
                 </PageTransition>
               }
             />
@@ -121,7 +118,9 @@ const AnimatedRoutes = () => {
               path="/sales"
               element={
                 <PageTransition>
-                  <SalesPage />
+                  <ProtectedRoute permission="view_sales">
+                    <SalesPage />
+                  </ProtectedRoute>
                 </PageTransition>
               }
             />
@@ -129,7 +128,19 @@ const AnimatedRoutes = () => {
               path="/pending-sales"
               element={
                 <PageTransition>
-                  <PendingSalesPage />
+                  <ProtectedRoute permission="approve_pending_sales">
+                    <PendingSalesPage />
+                  </ProtectedRoute>
+                </PageTransition>
+              }
+            />
+            <Route
+              path="/customers"
+              element={
+                <PageTransition>
+                  <ProtectedRoute permission="view_customers">
+                    <CustomersPage />
+                  </ProtectedRoute>
                 </PageTransition>
               }
             />
@@ -137,7 +148,27 @@ const AnimatedRoutes = () => {
               path="/reports"
               element={
                 <PageTransition>
-                  <ReportsPage />
+                  <ProtectedRoute permission={["view_sales_reports", "view_inventory_reports"]}>
+                    <ReportsPage />
+                  </ProtectedRoute>
+                </PageTransition>
+              }
+            />
+            <Route
+              path="/users"
+              element={
+                <PageTransition>
+                  <ProtectedRoute permission="view_users">
+                    <UsersPage />
+                  </ProtectedRoute>
+                </PageTransition>
+              }
+            />
+            <Route
+              path="/admin"
+              element={
+                <PageTransition>
+                  <SuperAdminDashboard />
                 </PageTransition>
               }
             />
@@ -157,15 +188,12 @@ const AnimatedRoutes = () => {
   );
 };
 
-export const App = () => {
+const AppContent = () => {
   useTheme();
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const { isAuthenticated } = useAuth();
 
   useEffect(() => {
-    void getDb();
-  }, []);
-
-  useEffect(() => {
+    if (!isAuthenticated) return;
     // WebSocket client (real-time pending sales, inventory alerts)
     const session = getSessionContext();
     initWebSocketClient(session.tenantId, session.branchId);
@@ -187,8 +215,9 @@ export const App = () => {
 
     return () => {
       stopAutoSync();
+      disconnectWebSocket();
     };
-  }, []);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -196,11 +225,17 @@ export const App = () => {
     return () => stop();
   }, [isAuthenticated]);
 
+  return <AnimatedRoutes />;
+};
+
+export const App = () => {
   return (
     <ToastProvider>
       <QueryClientProvider client={queryClient}>
         <HashRouter>
-          <AnimatedRoutes />
+          <AuthProvider>
+            <AppContent />
+          </AuthProvider>
         </HashRouter>
       </QueryClientProvider>
     </ToastProvider>

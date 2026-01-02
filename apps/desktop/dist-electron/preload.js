@@ -4,4 +4,5 @@ contextBridge.exposeInMainWorld("electronAPI", {
     loadDbBytes: () => ipcRenderer.invoke("db:load"),
     saveDbBytes: (bytes) => ipcRenderer.invoke("db:save", bytes),
     getDbPath: () => ipcRenderer.invoke("db:getPath"),
+    setTenantId: (tenantId) => ipcRenderer.invoke("db:setTenant", tenantId),
 });
