@@ -40,21 +40,26 @@ export async function createSaleForTenant(tenantId: string, branchId: string, da
         );
     }
 
+    const qtyByVariantId = new Map<string, number>();
+    for (const item of data.items) {
+        qtyByVariantId.set(item.variant_id, (qtyByVariantId.get(item.variant_id) ?? 0) + item.qty);
+    }
+
     // Execute transaction
     return await transaction(async (client) => {
         // 0. Validate stock (FOR UPDATE)
-        for (const item of data.items) {
+        for (const [variantId, qty] of qtyByVariantId.entries()) {
             const stockResult = await client.query<{ stock: string | number }>(
                 `select stock
                  from inventory
                  where tenant_id = $1 and branch_id = $2 and variant_id = $3
                  for update`,
-                [tenantId, branchId, item.variant_id]
+                [tenantId, branchId, variantId]
             );
 
             const current = stockResult.rows.length > 0 ? Number(stockResult.rows[0].stock) : 0;
-            if (current < item.qty) {
-                throw new ConflictError(`Insufficient stock for ${item.variant_id}: requested ${item.qty}, available ${current}`);
+            if (current < qty) {
+                throw new ConflictError(`Insufficient stock for ${variantId}: requested ${qty}, available ${current}`);
             }
         }
 
@@ -91,12 +96,20 @@ export async function createSaleForTenant(tenantId: string, branchId: string, da
         }
 
         // 3. Update inventory (decrease stock)
-        for (const item of data.items) {
+        for (const [variantId, qty] of qtyByVariantId.entries()) {
             await client.query(
                 `UPDATE inventory
          SET stock = stock - $4, updated_at = NOW()
          WHERE tenant_id = $1 AND branch_id = $2 AND variant_id = $3`,
-                [tenantId, branchId, item.variant_id, item.qty]
+                [tenantId, branchId, variantId, qty]
+            );
+
+            await client.query(
+                `
+                  insert into inventory_movements (tenant_id, branch_id, variant_id, type, qty, ref_type, ref_id)
+                  values ($1, $2, $3, 'sale', $4, 'sale', $5)
+                `,
+                [tenantId, branchId, variantId, qty, sale.id]
             );
         }
 
@@ -294,12 +307,25 @@ export async function cancelSaleForTenant(tenantId: string, branchId: string, sa
 
         // Restore inventory
         const restoreBranchId = sale.branch_id || branchId;
+        const qtyByVariantId = new Map<string, number>();
         for (const item of itemsResult.rows) {
+            qtyByVariantId.set(item.variant_id, (qtyByVariantId.get(item.variant_id) ?? 0) + Number(item.qty));
+        }
+
+        for (const [variantId, qty] of qtyByVariantId.entries()) {
             await client.query(
                 `UPDATE inventory
          SET stock = stock + $4, updated_at = NOW()
          WHERE tenant_id = $1 AND branch_id = $2 AND variant_id = $3`,
-                [tenantId, restoreBranchId, item.variant_id, item.qty]
+                [tenantId, restoreBranchId, variantId, qty]
+            );
+
+            await client.query(
+                `
+                  insert into inventory_movements (tenant_id, branch_id, variant_id, type, qty, ref_type, ref_id)
+                  values ($1, $2, $3, 'sale_cancel', $4, 'sale_cancel', $5)
+                `,
+                [tenantId, restoreBranchId, variantId, qty, saleId]
             );
         }
 

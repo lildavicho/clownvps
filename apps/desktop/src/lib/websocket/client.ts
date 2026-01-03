@@ -100,6 +100,9 @@ export function useWebSocket() {
       setIsConnected(payload.connected);
     });
 
+    // Ensure we don't miss a fast connect between render and effect subscribe.
+    setIsConnected(isConnected);
+
     const events = ['new-pending-sale', 'inventory-updated', 'sale-confirmed', 'sale-cancelled', 'stock-low'];
     const unsubscribers = events.map((event) =>
       addEventListener(event, (data) => {

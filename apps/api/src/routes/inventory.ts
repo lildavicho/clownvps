@@ -243,6 +243,34 @@ router.put(
         [tenantId, branchId, variantId, newStock]
       );
 
+      const delta = newStock - currentStock;
+      let movementType: string | null = null;
+      let movementQty = 0;
+
+      if (type === 'add') {
+        movementType = 'add';
+        movementQty = quantity;
+      } else if (type === 'subtract') {
+        movementType = 'subtract';
+        movementQty = quantity;
+      } else if (delta > 0) {
+        movementType = 'set_add';
+        movementQty = delta;
+      } else if (delta < 0) {
+        movementType = 'set_subtract';
+        movementQty = Math.abs(delta);
+      }
+
+      if (movementType && movementQty > 0) {
+        await client.query(
+          `
+            insert into public.inventory_movements (tenant_id, branch_id, variant_id, type, qty, ref_type, ref_id)
+            values ($1, $2, $3, $4, $5, $6, $7)
+          `,
+          [tenantId, branchId, variantId, movementType, movementQty, reason?.trim() || 'manual', null]
+        );
+      }
+
       const product = await client.query<{ product_name: string }>(
         `
           select p.name as product_name

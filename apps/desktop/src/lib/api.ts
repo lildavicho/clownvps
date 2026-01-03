@@ -15,6 +15,19 @@ export interface ApiResponse<T> {
     count?: number;
 }
 
+export interface PaginatedResponse<T> {
+    success: boolean;
+    data?: T[];
+    error?: string;
+    message?: string;
+    meta?: {
+        total: number;
+        page: number;
+        limit: number;
+        totalPages: number;
+    };
+}
+
 interface RequestOptions {
     method?: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
     body?: unknown;
@@ -256,12 +269,35 @@ export const pendingSales = {
 
 export interface Sale {
     id: string;
-    customer_phone: string;
+    tenant_id?: string;
+    branch_id?: string;
+    customer_id?: string | null;
+    customer_phone: string | null;
     subtotal: number;
+    discount?: number;
+    tax?: number;
     shipping: number;
     total: number;
     status: string;
     created_at: string;
+    items?: Array<{
+        id?: string;
+        sale_id?: string;
+        variant_id: string;
+        qty: number;
+        price: number;
+        line_total: number;
+        product_name?: string;
+        variant_sku?: string;
+    }>;
+    payments?: Array<{
+        id?: string;
+        sale_id?: string;
+        method: string;
+        amount: number;
+        reference?: string | null;
+        created_at?: string;
+    }>;
 }
 
 export interface CreateSaleItem {
@@ -286,7 +322,16 @@ export interface CreateSaleData {
 }
 
 export const sales = {
-    getAll: () => request<ApiResponse<Sale[]>>('/api/sales'),
+    getAll: (params?: { page?: number; limit?: number; status?: string; from?: string; to?: string }) => {
+        const search = new URLSearchParams();
+        if (typeof params?.page === 'number') search.set('page', String(params.page));
+        if (typeof params?.limit === 'number') search.set('limit', String(params.limit));
+        if (params?.status) search.set('status', params.status);
+        if (params?.from) search.set('from', params.from);
+        if (params?.to) search.set('to', params.to);
+        const qs = search.toString();
+        return request<PaginatedResponse<Sale>>(`/api/sales${qs ? `?${qs}` : ''}`);
+    },
     getById: (id: string) => request<ApiResponse<Sale>>(`/api/sales/${id}`),
     create: (data: unknown) => request<ApiResponse<Sale>>('/api/sales', {
         method: 'POST',
@@ -299,19 +344,149 @@ export const sales = {
 // ============================================================================
 
 export interface InventoryItem {
+    tenant_id: string;
+    branch_id: string;
     variant_id: string;
     stock: number;
+    updated_at: string;
     product_name: string;
-    sku: string;
+    variant_sku: string | null;
+    variant_attributes?: Record<string, unknown> | null;
+    price?: number | null;
 }
 
 export const inventory = {
-    getAll: () => request<ApiResponse<InventoryItem[]>>('/api/inventory'),
-    updateStock: (variantId: string, data: { quantity: number; type: 'add' | 'subtract' | 'set'; reason?: string }) =>
+    getAll: (params?: { branch_id?: string; variant_id?: string; low_stock?: boolean }) => {
+        const search = new URLSearchParams();
+        if (params?.branch_id) search.set('branch_id', params.branch_id);
+        if (params?.variant_id) search.set('variant_id', params.variant_id);
+        if (typeof params?.low_stock === 'boolean') search.set('low_stock', params.low_stock ? 'true' : 'false');
+        const qs = search.toString();
+        return request<ApiResponse<InventoryItem[]>>(`/api/inventory${qs ? `?${qs}` : ''}`);
+    },
+    updateStock: (
+        variantId: string,
+        data: { quantity: number; type: 'add' | 'subtract' | 'set'; reason?: string },
+        options?: { branchId?: string }
+    ) =>
         request<ApiResponse<void>>(`/api/inventory/${variantId}`, {
             method: 'PUT',
             body: data,
+            headers: options?.branchId ? { 'x-branch-id': options.branchId } : undefined,
         }),
+};
+
+// ============================================================================
+// REPORTS
+// ============================================================================
+
+export interface SalesReport {
+    total_sales: number;
+    total_revenue: number;
+    avg_ticket: number;
+    total_items_sold: number;
+    top_products: Array<{
+        product_name: string;
+        variant_sku: string;
+        total_qty: number;
+        total_revenue: number;
+    }>;
+    sales_by_method: Array<{
+        method: string;
+        count: number;
+        total: number;
+    }>;
+    sales_by_date?: Array<Record<string, unknown>>;
+}
+
+export interface DashboardSummary {
+    today: SalesReport;
+    month: SalesReport;
+    lowStockCount: number;
+}
+
+export const reports = {
+    dashboard: () => request<ApiResponse<DashboardSummary>>('/api/reports/dashboard'),
+    sales: (params: { from: string; to: string }) =>
+        request<ApiResponse<SalesReport>>(`/api/reports/sales?from=${encodeURIComponent(params.from)}&to=${encodeURIComponent(params.to)}`),
+    topProducts: (params: { from: string; to: string; limit?: number }) => {
+        const search = new URLSearchParams({ from: params.from, to: params.to });
+        if (typeof params.limit === 'number') search.set('limit', String(params.limit));
+        return request<
+            ApiResponse<Array<{ product_name: string; variant_sku: string; quantity_sold: number; revenue: number }>>
+        >(`/api/reports/top-products?${search.toString()}`);
+    },
+    inventoryValue: (params?: { branch_id?: string }) => {
+        const search = new URLSearchParams();
+        if (params?.branch_id) search.set('branch_id', params.branch_id);
+        const qs = search.toString();
+        return request<ApiResponse<{ total_value: number; total_items: number }>>(`/api/reports/inventory-value${qs ? `?${qs}` : ''}`);
+    },
+};
+
+// ============================================================================
+// CATEGORIES (product groups)
+// ============================================================================
+
+export interface Category {
+    id: string;
+    name: string;
+    description: string | null;
+    color_index: number;
+    product_count: number;
+    created_at: string;
+}
+
+export const categories = {
+    list: () => request<ApiResponse<Category[]>>('/api/categories'),
+    create: (data: { name: string; description?: string; color_index?: number }) =>
+        request<ApiResponse<Category>>('/api/categories', { method: 'POST', body: data }),
+    update: (id: string, data: { name?: string; description?: string; color_index?: number }) =>
+        request<ApiResponse<Category>>(`/api/categories/${id}`, { method: 'PUT', body: data }),
+    delete: (id: string) => request<ApiResponse<void>>(`/api/categories/${id}`, { method: 'DELETE' }),
+};
+
+// ============================================================================
+// BRANCHES
+// ============================================================================
+
+export interface Branch {
+    id: string;
+    tenant_id: string;
+    name: string;
+}
+
+export const branches = {
+    list: () => request<ApiResponse<Branch[]>>('/api/branches'),
+};
+
+// ============================================================================
+// INVENTORY MOVEMENTS
+// ============================================================================
+
+export interface InventoryMovement {
+    id: string;
+    tenant_id: string;
+    branch_id: string;
+    variant_id: string;
+    type: string;
+    qty: number;
+    ref_type: string | null;
+    ref_id: string | null;
+    created_at: string;
+    product_name: string;
+    variant_sku: string | null;
+}
+
+export const inventoryMovements = {
+    list: (params?: { branch_id?: string; variant_id?: string; limit?: number }) => {
+        const search = new URLSearchParams();
+        if (params?.branch_id) search.set('branch_id', params.branch_id);
+        if (params?.variant_id) search.set('variant_id', params.variant_id);
+        if (typeof params?.limit === 'number') search.set('limit', String(params.limit));
+        const qs = search.toString();
+        return request<ApiResponse<InventoryMovement[]>>(`/api/inventory/movements${qs ? `?${qs}` : ''}`);
+    },
 };
 
 // ============================================================================
@@ -397,6 +572,10 @@ export const api = {
     pendingSales,
     sales,
     inventory,
+    reports,
+    categories,
+    branches,
+    inventoryMovements,
     customers,
     users,
     health,

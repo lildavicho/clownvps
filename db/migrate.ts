@@ -3,7 +3,9 @@ import { promises as fs } from "fs";
 import path from "path";
 import { Client } from "pg";
 
+// Load root env first (if present), then fall back to app envs used in dev.
 config({ path: path.join(process.cwd(), ".env") });
+config({ path: path.join(process.cwd(), "apps", "api", ".env") });
 
 type Migration = {
   fileName: string;

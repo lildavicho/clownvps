@@ -17,7 +17,10 @@ import { initFirebaseAdmin } from './services/notificationService.js';
 // Routes
 import authRouter from './routes/auth.js';
 import productsRouter from './routes/products.js';
+import categoriesRouter from './routes/categories.js';
+import branchesRouter from './routes/branches.js';
 import inventoryRouter from './routes/inventory.js';
+import inventoryMovementsRouter from './routes/inventoryMovements.js';
 import salesRouter from './routes/sales.js';
 import reportsRouter from './routes/reports.js';
 import pendingSalesRouter from './routes/pendingSales.js';
@@ -129,7 +132,10 @@ app.use('/api/auth', authRouter);
 
 // API routes
 app.use('/api/products', productsRouter);
+app.use('/api/categories', categoriesRouter);
+app.use('/api/branches', branchesRouter);
 app.use('/api/inventory', inventoryRouter);
+app.use('/api/inventory/movements', inventoryMovementsRouter);
 app.use('/api/sales', salesRouter);
 app.use('/api/reports', reportsRouter);
 app.use('/api/pending-sales', pendingSalesRouter);

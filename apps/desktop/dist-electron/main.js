@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { promises as fs } from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -83,4 +83,41 @@ ipcMain.handle("db:save", async (_event, bytes) => {
     await fs.writeFile(tempPath, buffer);
     await fs.rename(tempPath, dbPath);
     return true;
+});
+ipcMain.handle("db:getInfo", async () => {
+    const dbPath = getDbPath();
+    await ensureDbDir();
+    try {
+        const stat = await fs.stat(dbPath);
+        return { path: dbPath, size: stat.size };
+    }
+    catch (error) {
+        if (error.code === "ENOENT") {
+            return { path: dbPath, size: 0 };
+        }
+        throw error;
+    }
+});
+ipcMain.handle("db:exportFile", async (_event, bytes) => {
+    const defaultName = `${path.parse(getDbFileName()).name}_backup.db`;
+    const { canceled, filePath } = await dialog.showSaveDialog({
+        title: "Exportar base de datos",
+        defaultPath: path.join(app.getPath("downloads"), defaultName),
+        filters: [{ name: "SQLite DB", extensions: ["db", "sqlite", "sqlite3"] }],
+    });
+    if (canceled || !filePath)
+        return null;
+    await fs.writeFile(filePath, Buffer.from(bytes));
+    return filePath;
+});
+ipcMain.handle("db:importFile", async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog({
+        title: "Importar base de datos",
+        properties: ["openFile"],
+        filters: [{ name: "SQLite DB", extensions: ["db", "sqlite", "sqlite3"] }],
+    });
+    if (canceled || filePaths.length === 0)
+        return null;
+    const bytes = await fs.readFile(filePaths[0]);
+    return bytes;
 });

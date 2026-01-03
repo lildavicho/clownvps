@@ -7,7 +7,6 @@ import { PageTransition } from "./components/PageTransition";
 import { ToastProvider } from "./components/ui/toast";
 import { useTheme } from "./hooks/useTheme";
 import { Loader2 } from "./components/icons";
-import { startSyncWorker } from "./sync";
 import { disconnectWebSocket, initWebSocketClient } from "./lib/websocket/client";
 import { startAutoSync, stopAutoSync } from "./lib/sync/syncEngine";
 import { initFirebase, listenForNotifications, registerForPushNotifications } from "./lib/notifications/firebase";
@@ -217,12 +216,6 @@ const AppContent = () => {
       stopAutoSync();
       disconnectWebSocket();
     };
-  }, [isAuthenticated]);
-
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    const stop = startSyncWorker();
-    return () => stop();
   }, [isAuthenticated]);
 
   return <AnimatedRoutes />;
