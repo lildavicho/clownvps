@@ -164,55 +164,67 @@ router.post('/whatsapp', async (req: Request, res: Response) => {
             return;
         }
 
-        // 4. PROCESAR CADA ENTRY (sin bloquear)
-        // Respondemos 200 inmediatamente y procesamos en background
-        res.sendStatus(200);
+        // 4. PROCESAR EN BACKGROUND SIN BLOQUEAR LA RESPUESTA
+        // Usar setImmediate para procesar después de responder a Meta
+        setImmediate(async () => {
+            try {
+                for (const entry of payload.entry) {
+                    console.log('[Webhook] Procesando entry:', entry.id);
 
-        for (const entry of payload.entry) {
-            console.log('[Webhook] Procesando entry:', entry.id);
+                    if (!entry.changes || !Array.isArray(entry.changes)) {
+                        console.log('[Webhook] ⚠️ Entry sin changes');
+                        continue;
+                    }
 
-            if (!entry.changes || !Array.isArray(entry.changes)) {
-                console.log('[Webhook] ⚠️ Entry sin changes');
-                continue;
-            }
+                    // 5. PROCESAR CADA CHANGE
+                    for (const change of entry.changes) {
+                        console.log('[Webhook] Field:', change.field);
 
-            // 5. PROCESAR CADA CHANGE
-            for (const change of entry.changes) {
-                console.log('[Webhook] Field:', change.field);
+                        if (change.field !== 'messages') {
+                            console.log('[Webhook] ⚠️ Field no es messages, ignorando');
+                            continue;
+                        }
 
-                if (change.field !== 'messages') {
-                    console.log('[Webhook] ⚠️ Field no es messages, ignorando');
-                    continue;
-                }
+                        // Procesar statuses (actualizaciones de estado de mensajes)
+                        if (change.value?.statuses && change.value.statuses.length > 0) {
+                            for (const status of change.value.statuses) {
+                                console.log('[Webhook] 📊 Status update:', {
+                                    id: status.id,
+                                    status: status.status,
+                                    recipient: status.recipient_id
+                                });
+                            }
+                        }
 
-                // Procesar statuses (actualizaciones de estado de mensajes)
-                if (change.value?.statuses && change.value.statuses.length > 0) {
-                    for (const status of change.value.statuses) {
-                        console.log('[Webhook] 📊 Status update:', {
-                            id: status.id,
-                            status: status.status,
-                            recipient: status.recipient_id
-                        });
+                        // Procesar mensajes
+                        const messages = change.value?.messages;
+                        const contacts = change.value?.contacts;
+                        const metadata = change.value?.metadata;
+
+                        if (!messages || !Array.isArray(messages) || messages.length === 0) {
+                            console.log('[Webhook] ⚠️ No hay mensajes en este change');
+                            continue;
+                        }
+
+                        // 6. PROCESAR CADA MENSAJE
+                        for (const message of messages) {
+                            const contactName = contacts?.[0]?.profile?.name || 'Cliente';
+                            await processMessage(message, metadata, contactName);
+                        }
                     }
                 }
-
-                // Procesar mensajes
-                const messages = change.value?.messages;
-                const contacts = change.value?.contacts;
-                const metadata = change.value?.metadata;
-
-                if (!messages || !Array.isArray(messages) || messages.length === 0) {
-                    console.log('[Webhook] ⚠️ No hay mensajes en este change');
-                    continue;
-                }
-
-                // 6. PROCESAR CADA MENSAJE
-                for (const message of messages) {
-                    const contactName = contacts?.[0]?.profile?.name || 'Cliente';
-                    await processMessage(message, metadata, contactName);
-                }
+            } catch (bgError: unknown) {
+                const errorMessage = bgError instanceof Error ? bgError.message : 'Unknown error';
+                const errorStack = bgError instanceof Error ? bgError.stack : '';
+                console.error('');
+                console.error('❌ Error en procesamiento background:', errorMessage);
+                console.error('Stack:', errorStack);
+                console.error('');
             }
-        }
+        });
+
+        // 5. RESPONDER 200 INMEDIATAMENTE A META
+        res.sendStatus(200);
 
     } catch (error: unknown) {
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
