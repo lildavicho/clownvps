@@ -231,14 +231,14 @@ router.post('/whatsapp', async (req: Request, res: Response) => {
 });
 
 // ===== VERIFICACIÓN DE WEBHOOK (Meta WhatsApp Business API) =====
-// Este endpoint es llamado por Meta para verificar el webhook
+// Este endpoint es llamado por Meta para verificar el webhook  //webhook que debe responder a whatsapp y meta
 router.get('/whatsapp', (req: Request, res: Response) => {
     const mode = req.query['hub.mode'] as string;
     const token = req.query['hub.verify_token'] as string;
     const challenge = req.query['hub.challenge'] as string;
 
     // Token secreto - debe coincidir con el configurado en Meta
-    const VERIFY_TOKEN = process.env.tu_token_secreto_12345 || 'tu_token_secreto_12345';
+    const VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN|| 'tu_token_secreto_12345';
 
     // Si Meta está verificando el webhook
     if (mode && token) {
