@@ -238,7 +238,7 @@ router.get('/whatsapp', (req: Request, res: Response) => {
     const challenge = req.query['hub.challenge'] as string;
 
     // Token secreto - debe coincidir con el configurado en Meta
-    const VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN || 'clownvps_secret_2024';
+    const VERIFY_TOKEN = process.env.tu_token_secreto_12345 || 'tu_token_secreto_12345';
 
     // Si Meta está verificando el webhook
     if (mode && token) {
