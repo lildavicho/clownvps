@@ -309,7 +309,7 @@ Este impedimento es **100% externo** al desarrollo del software. El código est�
 
 Cualquier perito técnico puede ejecutar los siguientes comandos para verificar la completitud del código:
 
- (utilizar npm sino funciona pnpm)
+ (utilizar npm en caso de que pnpm no funcione)
 # 1. Instalar dependencias
 cd "c:\proyecto clown1"
 pnpm install

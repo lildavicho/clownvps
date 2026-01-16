@@ -3,6 +3,7 @@
  * Tests for transactional sale operations
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { PoolClient } from "pg";
 
 // Mock the database module before any imports
 vi.mock("../../config/database.js", () => ({
@@ -16,7 +17,46 @@ import { query, transaction } from "../../config/database.js";
 const queryMock = vi.mocked(query);
 const transactionMock = vi.mocked(transaction);
 
-type QueryResult<Row> = { rows: Row[]; rowCount?: number };
+// Helper to create mock query results matching pg's QueryResult interface
+function mockQueryResult<T>(rows: T[]) {
+    return {
+        rows,
+        rowCount: rows.length,
+        command: "SELECT",
+        oid: 0,
+        fields: [],
+    };
+}
+
+// Helper to create a minimal mock PoolClient
+function createMockClient() {
+    return {
+        query: vi.fn(),
+        release: vi.fn(),
+        connect: vi.fn(),
+        copyFrom: vi.fn(),
+        copyTo: vi.fn(),
+        pauseDrain: vi.fn(),
+        resumeDrain: vi.fn(),
+        escapeIdentifier: vi.fn(),
+        escapeLiteral: vi.fn(),
+        on: vi.fn(),
+        once: vi.fn(),
+        off: vi.fn(),
+        removeListener: vi.fn(),
+        addListener: vi.fn(),
+        emit: vi.fn(),
+        prependListener: vi.fn(),
+        prependOnceListener: vi.fn(),
+        removeAllListeners: vi.fn(),
+        setMaxListeners: vi.fn(),
+        getMaxListeners: vi.fn(),
+        listeners: vi.fn(),
+        rawListeners: vi.fn(),
+        listenerCount: vi.fn(),
+        eventNames: vi.fn(),
+    } as unknown as PoolClient & { query: ReturnType<typeof vi.fn> };
+}
 
 describe("salesService", () => {
     beforeEach(() => {
@@ -32,8 +72,8 @@ describe("salesService", () => {
             ];
 
             queryMock
-                .mockResolvedValueOnce({ rows: [{ count: "2" }] } as QueryResult<unknown>)
-                .mockResolvedValueOnce({ rows: mockSales } as QueryResult<unknown>);
+                .mockResolvedValueOnce(mockQueryResult([{ count: "2" }]))
+                .mockResolvedValueOnce(mockQueryResult(mockSales));
 
             const { getSales } = await import("../../services/salesService.js");
             const result = await getSales({ page: 1, limit: 10 });
@@ -50,8 +90,8 @@ describe("salesService", () => {
             ];
 
             queryMock
-                .mockResolvedValueOnce({ rows: [{ count: "1" }] } as QueryResult<unknown>)
-                .mockResolvedValueOnce({ rows: mockSales } as QueryResult<unknown>);
+                .mockResolvedValueOnce(mockQueryResult([{ count: "1" }]))
+                .mockResolvedValueOnce(mockQueryResult(mockSales));
 
             const { getSales } = await import("../../services/salesService.js");
             const result = await getSales({ status: "cancelled" });
@@ -62,8 +102,8 @@ describe("salesService", () => {
 
         it("filters sales by date range", async () => {
             queryMock
-                .mockResolvedValueOnce({ rows: [{ count: "0" }] } as QueryResult<unknown>)
-                .mockResolvedValueOnce({ rows: [] } as QueryResult<unknown>);
+                .mockResolvedValueOnce(mockQueryResult([{ count: "0" }]))
+                .mockResolvedValueOnce(mockQueryResult([]));
 
             const { getSales } = await import("../../services/salesService.js");
             const result = await getSales({ from: "2024-01-01", to: "2024-12-31" });
@@ -94,9 +134,9 @@ describe("salesService", () => {
             ];
 
             queryMock
-                .mockResolvedValueOnce({ rows: [mockSale] } as QueryResult<unknown>)
-                .mockResolvedValueOnce({ rows: mockItems } as QueryResult<unknown>)
-                .mockResolvedValueOnce({ rows: mockPayments } as QueryResult<unknown>);
+                .mockResolvedValueOnce(mockQueryResult([mockSale]))
+                .mockResolvedValueOnce(mockQueryResult(mockItems))
+                .mockResolvedValueOnce(mockQueryResult(mockPayments));
 
             const { getSaleByIdForTenant } = await import("../../services/salesService.js");
             const result = await getSaleByIdForTenant("sale-1", "tenant-1");
@@ -109,7 +149,7 @@ describe("salesService", () => {
         });
 
         it("throws NotFoundError when sale does not exist", async () => {
-            queryMock.mockResolvedValueOnce({ rows: [] } as QueryResult<unknown>);
+            queryMock.mockResolvedValueOnce(mockQueryResult([]));
 
             const { getSaleByIdForTenant } = await import("../../services/salesService.js");
 
@@ -126,21 +166,21 @@ describe("salesService", () => {
 
             // Mock the transaction to execute the callback with a mock client
             transactionMock.mockImplementation(async (callback) => {
-                const mockClient = {
-                    query: vi.fn()
-                        // Stock check
-                        .mockResolvedValueOnce({ rows: [{ stock: "100" }] })
-                        // Insert sale
-                        .mockResolvedValueOnce({ rows: [mockSaleRow] })
-                        // Insert sale item
-                        .mockResolvedValueOnce({ rows: [mockItemRow] })
-                        // Update inventory
-                        .mockResolvedValueOnce({ rows: [], rowCount: 1 })
-                        // Insert inventory movement
-                        .mockResolvedValueOnce({ rows: [], rowCount: 1 })
-                        // Insert payment
-                        .mockResolvedValueOnce({ rows: [mockPaymentRow] }),
-                };
+                const mockClient = createMockClient();
+                mockClient.query
+                    // Stock check
+                    .mockResolvedValueOnce(mockQueryResult([{ stock: "100" }]))
+                    // Insert sale
+                    .mockResolvedValueOnce(mockQueryResult([mockSaleRow]))
+                    // Insert sale item
+                    .mockResolvedValueOnce(mockQueryResult([mockItemRow]))
+                    // Update inventory
+                    .mockResolvedValueOnce(mockQueryResult([]))
+                    // Insert inventory movement
+                    .mockResolvedValueOnce(mockQueryResult([]))
+                    // Insert payment
+                    .mockResolvedValueOnce(mockQueryResult([mockPaymentRow]));
+
                 return callback(mockClient);
             });
 
@@ -179,19 +219,19 @@ describe("salesService", () => {
             };
 
             transactionMock.mockImplementation(async (callback) => {
-                const mockClient = {
-                    query: vi.fn()
-                        // Get sale
-                        .mockResolvedValueOnce({ rows: [mockSale] })
-                        // Get sale items
-                        .mockResolvedValueOnce({ rows: mockItems })
-                        // Update inventory
-                        .mockResolvedValueOnce({ rows: [], rowCount: 1 })
-                        // Insert inventory movement
-                        .mockResolvedValueOnce({ rows: [], rowCount: 1 })
-                        // Update sale status
-                        .mockResolvedValueOnce({ rows: [mockCancelledSale] }),
-                };
+                const mockClient = createMockClient();
+                mockClient.query
+                    // Get sale
+                    .mockResolvedValueOnce(mockQueryResult([mockSale]))
+                    // Get sale items
+                    .mockResolvedValueOnce(mockQueryResult(mockItems))
+                    // Update inventory
+                    .mockResolvedValueOnce(mockQueryResult([]))
+                    // Insert inventory movement
+                    .mockResolvedValueOnce(mockQueryResult([]))
+                    // Update sale status
+                    .mockResolvedValueOnce(mockQueryResult([mockCancelledSale]));
+
                 return callback(mockClient);
             });
 
@@ -203,9 +243,8 @@ describe("salesService", () => {
 
         it("throws NotFoundError when sale does not exist", async () => {
             transactionMock.mockImplementation(async (callback) => {
-                const mockClient = {
-                    query: vi.fn().mockResolvedValueOnce({ rows: [] }),
-                };
+                const mockClient = createMockClient();
+                mockClient.query.mockResolvedValueOnce(mockQueryResult([]));
                 return callback(mockClient);
             });
 
@@ -222,9 +261,8 @@ describe("salesService", () => {
             };
 
             transactionMock.mockImplementation(async (callback) => {
-                const mockClient = {
-                    query: vi.fn().mockResolvedValueOnce({ rows: [mockSale] }),
-                };
+                const mockClient = createMockClient();
+                mockClient.query.mockResolvedValueOnce(mockQueryResult([mockSale]));
                 return callback(mockClient);
             });
 
