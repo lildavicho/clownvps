@@ -309,7 +309,7 @@ Este impedimento es **100% externo** al desarrollo del software. El código est�
 
 Cualquier perito técnico puede ejecutar los siguientes comandos para verificar la completitud del código:
 
-```bash
+ (utilizar npm sino funciona pnpm)
 # 1. Instalar dependencias
 cd "c:\proyecto clown1"
 pnpm install
@@ -397,10 +397,11 @@ El sistema puede ser verificado funcionalmente de las siguientes maneras:
 
 **Firma Digital del Desarrollador**
 
-_Este documento certifica la entrega completa del proyecto ClownVPS._
+David Méndez
+Este documento certifica la entrega completa del proyecto ClownVPS.
 
 **Fecha:** 16 de Enero de 2026  
-**Hash del último commit:** [Se genera al momento del commit]
+**Hash del último commit:** [a4615b9]
 
 ---
 
@@ -410,7 +411,7 @@ _Este documento certifica la entrega completa del proyecto ClownVPS._
 _(Las capturas pueden ser generadas ejecutando la aplicación)_
 
 ### Anexo B: Logs de Tests
-_(Disponibles ejecutando `pnpm test`)_
+_(Disponibles ejecutando `pnpm test o npm test`)_
 
 ### Anexo C: Documentación API Completa
 _(Ver archivo `docs/API.md`)_
