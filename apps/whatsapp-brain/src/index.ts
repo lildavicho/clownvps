@@ -36,7 +36,14 @@ export const io = new SocketIO(httpServer, {
 // =============================================================================
 
 app.use(cors({ origin: '*' }));
-app.use(express.json({ limit: '10mb' }));
+app.use(
+    express.json({
+        limit: '10mb',
+        verify: (req, _res, buf) => {
+            (req as unknown as { rawBody?: Buffer }).rawBody = buf;
+        },
+    })
+);
 
 // Request logging
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -142,7 +149,7 @@ function listenOnAvailablePort(startPort: number, maxAttempts: number): Promise<
 
             const onError = (err: NodeJS.ErrnoException) => {
                 if (err.code === 'EADDRINUSE' && attempts < maxAttempts) {
-                    console.warn(`[Server] ⚠️ Port ${currentPort} is in use, trying ${currentPort + 1}...`);
+                    console.warn(`[Server] Port ${currentPort} is in use, trying ${currentPort + 1}...`);
                     currentPort += 1;
                     tryListen();
                     return;
@@ -174,12 +181,12 @@ async function startServer() {
 
         console.log('');
         console.log('============================================================');
-        console.log('🧠 ClownVPS WhatsApp Brain');
+        console.log('ClownVPS WhatsApp Brain');
         console.log('============================================================');
         console.log(`Port:          ${port}`);
         console.log(`Environment:   ${NODE_ENV}`);
-        console.log(`Database:      ${dbConnected ? '✅ Connected' : '❌ Disconnected'}`);
-        console.log(`Evolution API: ${evolutionConnected ? '✅ Connected' : '❌ Disconnected'}`);
+        console.log(`Database:      ${dbConnected ? 'connected' : 'disconnected'}`);
+        console.log(`Evolution API: ${evolutionConnected ? 'connected' : 'disconnected'}`);
         console.log('Webhook:       POST /webhook/whatsapp');
         console.log(`Health:        http://localhost:${port}/health`);
         console.log('============================================================');
@@ -193,4 +200,3 @@ async function startServer() {
 startServer();
 
 export default app;
-

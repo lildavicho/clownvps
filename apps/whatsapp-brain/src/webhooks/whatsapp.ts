@@ -1,12 +1,26 @@
 /**
- * WhatsApp Webhook Handler for ClownVPS
- * 
- * Handles Meta WhatsApp Business API webhooks:
- * - GET: Webhook verification
- * - POST: Receive and process messages
+ * WhatsApp webhook receiver (ClownVPS).
+ *
+ * Supported providers:
+ * - Meta WhatsApp Cloud API (payload shape: { object: 'whatsapp_business_account', entry: [...] })
+ * - Evolution API (payload parsed by parseEvolutionWebhook)
+ *
+ * Security:
+ * - Optional shared secret header: x-webhook-key (WHATSAPP_WEBHOOK_API_KEY)
+ * - Optional Meta signature verification: x-hub-signature-256 (WHATSAPP_APP_SECRET)
+ *
+ * Operational note:
+ * - Auto-replies are disabled by default. Enable explicitly with WHATSAPP_AUTOREPLY_ENABLED=true.
  */
 
-import { Router, Request, Response } from 'express';
+import crypto from 'crypto';
+import { Router, type Request, type Response } from 'express';
+
+import { processMessage as processAiMessage } from '../ai/agent.js';
+import { appendConversationMessage, getRecentConversationMessages } from '../services/conversationService.js';
+import { query } from '../config/database.js';
+import { parseEvolutionWebhook, sendWhatsAppText } from '../whatsapp.js';
+import { checkRateLimit } from '../utils/rateLimiter.js';
 
 const router: Router = Router();
 
@@ -15,480 +29,426 @@ const router: Router = Router();
 // =============================================================================
 
 const VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN || 'ClownVPS_WhatsApp_Verify_2024';
-const WHATSAPP_TOKEN = process.env.WHATSAPP_ACCESS_TOKEN || '';
-const PHONE_NUMBER_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
+
+// Meta WhatsApp Cloud API (optional; only required if you use Meta as provider)
+const META_ACCESS_TOKEN = process.env.WHATSAPP_ACCESS_TOKEN || '';
+const META_PHONE_NUMBER_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
+const META_APP_SECRET = process.env.WHATSAPP_APP_SECRET || '';
+
+// Multi-tenant context (required to persist conversations/audit in DB)
+const TENANT_ID = process.env.TENANT_ID || '';
+
+// Automation controls (disabled by default)
+const AUTOREPLY_ENABLED = String(process.env.WHATSAPP_AUTOREPLY_ENABLED || '').toLowerCase() === 'true';
+
+// Optional webhook shared secret header (useful for Evolution)
+const WEBHOOK_API_KEY = process.env.WHATSAPP_WEBHOOK_API_KEY || '';
+
+// Observability
+const LOG_WEBHOOK_PAYLOAD = String(process.env.WHATSAPP_LOG_PAYLOAD || '').toLowerCase() === 'true';
+
+// Abuse control (best-effort, in-memory)
+const RATE_LIMIT_MAX = Number(process.env.WHATSAPP_RATE_LIMIT_MAX || '10');
+const RATE_LIMIT_WINDOW_MS = 60_000;
 
 // =============================================================================
 // TYPES
 // =============================================================================
 
-interface WhatsAppMessage {
-    from: string;
+type Provider = 'meta' | 'evolution';
+
+type NormalizedInboundMessage = {
+  provider: Provider;
+  messageId: string;
+  from: string;
+  type: string;
+  text: string;
+  raw: unknown;
+  contactName?: string;
+  phoneNumberId?: string;
+};
+
+type RawBodyRequest = Request & { rawBody?: Buffer };
+
+type MetaMessage = {
+  from: string;
+  id: string;
+  timestamp?: string;
+  type: string;
+  text?: { body?: string };
+  interactive?: {
+    type?: string;
+    button_reply?: { title?: string };
+    list_reply?: { title?: string };
+  };
+  location?: {
+    latitude?: number;
+    longitude?: number;
+    name?: string;
+    address?: string;
+  };
+  image?: {
+    caption?: string;
+  };
+  audio?: unknown;
+};
+
+type MetaWebhookPayload = {
+  object: string;
+  entry: Array<{
     id: string;
-    timestamp: string;
-    type: string;
-    text?: { body: string };
-    interactive?: {
-        type: string;
-        button_reply?: { id: string; title: string };
-        list_reply?: { id: string; title: string };
-    };
-    location?: {
-        latitude: number;
-        longitude: number;
-        name?: string;
-        address?: string;
-    };
-    image?: {
-        id: string;
-        mime_type: string;
-        sha256: string;
-        caption?: string;
-    };
-    audio?: {
-        id: string;
-        mime_type: string;
-    };
+    changes: Array<{
+      field: string;
+      value: {
+        metadata?: { phone_number_id?: string; display_phone_number?: string };
+        contacts?: Array<{ profile?: { name?: string }; wa_id?: string }>;
+        messages?: MetaMessage[];
+        statuses?: unknown[];
+      };
+    }>;
+  }>;
+};
+
+// =============================================================================
+// HELPERS
+// =============================================================================
+
+function readHeader(req: Request, name: string): string | null {
+  const raw = req.headers[name.toLowerCase()];
+  if (typeof raw === 'string') return raw;
+  if (Array.isArray(raw) && typeof raw[0] === 'string') return raw[0];
+  return null;
 }
 
-interface WhatsAppContact {
-    profile: { name: string };
-    wa_id: string;
+function isMetaWebhookPayload(payload: unknown): payload is MetaWebhookPayload {
+  if (!payload || typeof payload !== 'object') return false;
+  const obj = payload as Record<string, unknown>;
+  return typeof obj.object === 'string' && Array.isArray(obj.entry);
 }
 
-interface WhatsAppMetadata {
-    display_phone_number: string;
-    phone_number_id: string;
+function isAuthorizedWebhookHeader(req: Request): boolean {
+  if (!WEBHOOK_API_KEY) return true;
+  const provided = readHeader(req, 'x-webhook-key');
+  return Boolean(provided && provided === WEBHOOK_API_KEY);
 }
 
-interface WhatsAppChange {
-    value: {
-        messaging_product: string;
-        metadata: WhatsAppMetadata;
-        contacts?: WhatsAppContact[];
-        messages?: WhatsAppMessage[];
-        statuses?: any[];
-    };
-    field: string;
+function verifyMetaSignature(req: RawBodyRequest): boolean {
+  if (!META_APP_SECRET) return false;
+
+  const signatureHeader = readHeader(req, 'x-hub-signature-256');
+  if (!signatureHeader) return false;
+
+  const [algo, signatureHex] = signatureHeader.split('=');
+  if (algo !== 'sha256' || !signatureHex) return false;
+
+  const rawBody = req.rawBody;
+  if (!rawBody) return false;
+
+  const expectedHex = crypto.createHmac('sha256', META_APP_SECRET).update(rawBody).digest('hex');
+
+  try {
+    const expected = Buffer.from(expectedHex, 'hex');
+    const received = Buffer.from(signatureHex, 'hex');
+    if (expected.length !== received.length) return false;
+    return crypto.timingSafeEqual(expected, received);
+  } catch {
+    return false;
+  }
 }
 
-interface WhatsAppEntry {
-    id: string;
-    changes: WhatsAppChange[];
+function isAuthorizedMetaRequest(req: RawBodyRequest): boolean {
+  if (META_APP_SECRET) return verifyMetaSignature(req);
+  if (WEBHOOK_API_KEY) return isAuthorizedWebhookHeader(req);
+  return true;
 }
 
-interface WhatsAppWebhookPayload {
-    object: string;
-    entry: WhatsAppEntry[];
+function isAuthorizedEvolutionRequest(req: Request): boolean {
+  if (WEBHOOK_API_KEY) return isAuthorizedWebhookHeader(req);
+  return true;
+}
+
+function normalizeEvolutionPayload(payload: unknown): NormalizedInboundMessage[] {
+  const messages = parseEvolutionWebhook(payload);
+  return messages
+    .filter((m) => !m.fromMe)
+    .map((m) => ({
+      provider: 'evolution' as const,
+      messageId: m.messageId,
+      from: m.from,
+      type: m.imageUrl || m.imageDataUrl ? 'image' : m.text ? 'text' : 'unknown',
+      text: m.text,
+      raw: m.raw,
+    }));
+}
+
+function extractMetaMessageText(message: MetaMessage): string {
+  if (message.type === 'text') return (message.text?.body ?? '').trim();
+  if (message.type === 'interactive') {
+    return (
+      message.interactive?.button_reply?.title?.trim() ??
+      message.interactive?.list_reply?.title?.trim() ??
+      ''
+    );
+  }
+  if (message.type === 'location') {
+    const lat = message.location?.latitude;
+    const lon = message.location?.longitude;
+    if (typeof lat === 'number' && typeof lon === 'number') return `GPS: lat ${lat}, lon ${lon}`;
+    return 'Ubicacion recibida';
+  }
+  if (message.type === 'image') return (message.image?.caption ?? '').trim();
+  return '';
+}
+
+function normalizeMetaPayload(payload: MetaWebhookPayload): NormalizedInboundMessage[] {
+  if (payload.object !== 'whatsapp_business_account') return [];
+
+  const normalized: NormalizedInboundMessage[] = [];
+
+  for (const entry of payload.entry) {
+    for (const change of entry.changes ?? []) {
+      if (change.field !== 'messages') continue;
+
+      const contactName = change.value.contacts?.[0]?.profile?.name;
+      const phoneNumberId = change.value.metadata?.phone_number_id;
+
+      const messages = change.value.messages ?? [];
+      for (const message of messages) {
+        normalized.push({
+          provider: 'meta',
+          messageId: message.id,
+          from: message.from,
+          type: message.type,
+          text: extractMetaMessageText(message),
+          raw: { entryId: entry.id, change, message },
+          contactName,
+          phoneNumberId,
+        });
+      }
+    }
+  }
+
+  return normalized;
+}
+
+function normalizePersistedText(msg: NormalizedInboundMessage): string {
+  const text = msg.text.trim();
+  if (text) return text;
+  return `[${msg.type}]`;
+}
+
+async function persistInboundMessage(tenantId: string, msg: NormalizedInboundMessage): Promise<void> {
+  if (!tenantId) return;
+
+  try {
+    await query(
+      `
+        insert into public.inbound_messages (message_id, tenant_id, phone, payload_jsonb)
+        values ($1, $2, $3, $4::jsonb)
+        on conflict (message_id) do nothing
+      `,
+      [msg.messageId, tenantId, msg.from, JSON.stringify(msg.raw ?? {})]
+    );
+  } catch {
+    // Best-effort persistence. Missing tables, RLS, or network issues should not break webhook ingestion.
+  }
+
+  try {
+    await appendConversationMessage({
+      tenantId,
+      phone: msg.from,
+      role: 'user',
+      content: normalizePersistedText(msg),
+      provider: msg.provider,
+      messageId: msg.messageId,
+      payload: msg.raw,
+    });
+  } catch {
+    // Best-effort persistence.
+  }
+}
+
+async function persistOutboundMessage(tenantId: string, msg: NormalizedInboundMessage, responseText: string): Promise<void> {
+  if (!tenantId) return;
+  try {
+    await appendConversationMessage({
+      tenantId,
+      phone: msg.from,
+      role: 'assistant',
+      content: responseText,
+      provider: msg.provider,
+      payload: { in_reply_to: msg.messageId },
+    });
+  } catch {
+    // Best-effort persistence.
+  }
+}
+
+async function sendMetaText(to: string, text: string): Promise<void> {
+  if (!META_ACCESS_TOKEN || !META_PHONE_NUMBER_ID) {
+    throw new Error('Meta WhatsApp credentials are not configured (WHATSAPP_ACCESS_TOKEN / WHATSAPP_PHONE_NUMBER_ID).');
+  }
+
+  const url = `https://graph.facebook.com/v18.0/${META_PHONE_NUMBER_ID}/messages`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${META_ACCESS_TOKEN}`,
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to,
+      type: 'text',
+      text: { preview_url: false, body: text },
+    }),
+  });
+
+  if (!response.ok) {
+    const bodyText = await response.text().catch(() => '');
+    throw new Error(`Meta send failed: ${response.status} ${bodyText}`);
+  }
+}
+
+async function handleInboundMessage(msg: NormalizedInboundMessage): Promise<void> {
+  const rate = checkRateLimit(msg.from, {
+    limit: Number.isFinite(RATE_LIMIT_MAX) ? RATE_LIMIT_MAX : 10,
+    windowMs: RATE_LIMIT_WINDOW_MS,
+  });
+
+  await persistInboundMessage(TENANT_ID, msg);
+
+  // No automatic responses unless explicitly enabled.
+  if (!AUTOREPLY_ENABLED) return;
+
+  if (!rate.allowed) {
+    const notice = 'Hemos recibido muchos mensajes en poco tiempo. Por favor espera un momento e intenta de nuevo.';
+    if (msg.provider === 'meta') {
+      await sendMetaText(msg.from, notice).catch(() => null);
+    } else {
+      await sendWhatsAppText(msg.from, notice).catch(() => null);
+    }
+    await persistOutboundMessage(TENANT_ID, msg, notice);
+    return;
+  }
+
+  const text = msg.text.trim();
+  if (!text) {
+    const help = 'Mensaje recibido. Por favor escribe tu consulta en texto para poder ayudarte.';
+    if (msg.provider === 'meta') {
+      await sendMetaText(msg.from, help).catch(() => null);
+    } else {
+      await sendWhatsAppText(msg.from, help).catch(() => null);
+    }
+    await persistOutboundMessage(TENANT_ID, msg, help);
+    return;
+  }
+
+  let history: Array<{ role: string; content: string }> = [];
+  try {
+    history = await getRecentConversationMessages({ tenantId: TENANT_ID, phone: msg.from, limit: 20 });
+  } catch {
+    history = [];
+  }
+
+  const aiResponse = await processAiMessage(msg.from, text, history);
+  const reply = aiResponse && aiResponse.trim() ? aiResponse.trim() : 'No pude procesar tu mensaje. Por favor intenta de nuevo.';
+
+  if (msg.provider === 'meta') {
+    await sendMetaText(msg.from, reply);
+  } else {
+    await sendWhatsAppText(msg.from, reply);
+  }
+
+  await persistOutboundMessage(TENANT_ID, msg, reply);
 }
 
 // =============================================================================
-// WEBHOOK GET - VERIFICATION
+// WEBHOOK GET (Meta verification)
 // =============================================================================
 
 router.get('/whatsapp', (req: Request, res: Response) => {
-    const mode = req.query['hub.mode'] as string;
-    const token = req.query['hub.verify_token'] as string;
-    const challenge = req.query['hub.challenge'] as string;
+  const mode = req.query['hub.mode'] as string | undefined;
+  const token = req.query['hub.verify_token'] as string | undefined;
+  const challenge = req.query['hub.challenge'] as string | undefined;
 
-    console.log('');
-    console.log('='.repeat(60));
-    console.log('🔐 WEBHOOK VERIFICATION REQUEST');
-    console.log('='.repeat(60));
-    console.log('Mode:', mode);
-    console.log('Token recibido:', token ? token.substring(0, 10) + '...' : 'none');
-    console.log('Challenge:', challenge);
-    console.log('Token esperado:', VERIFY_TOKEN.substring(0, 10) + '...');
-    console.log('='.repeat(60));
-
-    if (mode && token) {
-        if (mode === 'subscribe' && token === VERIFY_TOKEN) {
-            console.log('✅ Webhook verificado correctamente por Meta');
-            res.status(200).send(challenge);
-            return;
-        }
-        console.error('❌ Token de verificación incorrecto');
-        res.status(403).send('Token inválido');
-        return;
+  if (mode && token && challenge) {
+    if (mode === 'subscribe' && token === VERIFY_TOKEN) {
+      res.status(200).send(challenge);
+      return;
     }
 
-    // Si no es verificación de Meta, devolver status
-    res.json({
-        status: 'active',
-        service: 'ClownVPS WhatsApp Brain',
-        timestamp: new Date().toISOString(),
-        config: {
-            verify_token: !!VERIFY_TOKEN,
-            whatsapp_token: !!WHATSAPP_TOKEN,
-            phone_number_id: !!PHONE_NUMBER_ID,
-            openai_key: !!OPENAI_API_KEY
-        }
-    });
+    res.status(403).send('Token invalido');
+    return;
+  }
+
+  res.json({
+    status: 'active',
+    service: 'ClownVPS WhatsApp Brain',
+    timestamp: new Date().toISOString(),
+    config: {
+      tenant_id: Boolean(TENANT_ID),
+      autoreply_enabled: AUTOREPLY_ENABLED,
+      webhook_api_key: Boolean(WEBHOOK_API_KEY),
+      meta_signature_verification: Boolean(META_APP_SECRET),
+      log_payload: LOG_WEBHOOK_PAYLOAD,
+      rate_limit_max: Number.isFinite(RATE_LIMIT_MAX) ? RATE_LIMIT_MAX : null,
+    },
+  });
 });
 
 // =============================================================================
-// WEBHOOK POST - RECEIVE MESSAGES
+// WEBHOOK POST (Meta + Evolution)
 // =============================================================================
 
-router.post('/whatsapp', async (req: Request, res: Response) => {
-    try {
-        // 1. LOG COMPLETO DEL PAYLOAD
-        console.log('');
-        console.log('='.repeat(60));
-        console.log('📨 WEBHOOK POST RECIBIDO');
-        console.log('='.repeat(60));
-        console.log('Timestamp:', new Date().toISOString());
-        console.log('Headers:', JSON.stringify({
-            'content-type': req.headers['content-type'],
-            'x-hub-signature-256': req.headers['x-hub-signature-256'] ? 'present' : 'missing'
-        }));
-        console.log('Body:', JSON.stringify(req.body, null, 2));
-        console.log('='.repeat(60));
-        console.log('');
+router.post('/whatsapp', (req: Request, res: Response) => {
+  const body: unknown = req.body;
+  const provider: Provider =
+    isMetaWebhookPayload(body) && (body as MetaWebhookPayload).object === 'whatsapp_business_account'
+      ? 'meta'
+      : 'evolution';
 
-        const payload = req.body as WhatsAppWebhookPayload;
-
-        // 2. VALIDAR QUE ES WHATSAPP
-        if (payload.object !== 'whatsapp_business_account') {
-            console.log('[Webhook] ⚠️ No es WhatsApp Business Account, ignorando');
-            console.log('[Webhook] Object recibido:', payload.object);
-            res.sendStatus(200);
-            return;
-        }
-
-        // 3. VALIDAR ENTRIES
-        if (!payload.entry || !Array.isArray(payload.entry) || payload.entry.length === 0) {
-            console.log('[Webhook] ⚠️ No hay entries en el payload');
-            res.sendStatus(200);
-            return;
-        }
-
-        // 4. PROCESAR EN BACKGROUND SIN BLOQUEAR LA RESPUESTA
-        // Usar setImmediate para procesar después de responder a Meta
-        setImmediate(async () => {
-            try {
-                for (const entry of payload.entry) {
-                    console.log('[Webhook] Procesando entry:', entry.id);
-
-                    if (!entry.changes || !Array.isArray(entry.changes)) {
-                        console.log('[Webhook] ⚠️ Entry sin changes');
-                        continue;
-                    }
-
-                    // 5. PROCESAR CADA CHANGE
-                    for (const change of entry.changes) {
-                        console.log('[Webhook] Field:', change.field);
-
-                        if (change.field !== 'messages') {
-                            console.log('[Webhook] ⚠️ Field no es messages, ignorando');
-                            continue;
-                        }
-
-                        // Procesar statuses (actualizaciones de estado de mensajes)
-                        if (change.value?.statuses && change.value.statuses.length > 0) {
-                            for (const status of change.value.statuses) {
-                                console.log('[Webhook] 📊 Status update:', {
-                                    id: status.id,
-                                    status: status.status,
-                                    recipient: status.recipient_id
-                                });
-                            }
-                        }
-
-                        // Procesar mensajes
-                        const messages = change.value?.messages;
-                        const contacts = change.value?.contacts;
-                        const metadata = change.value?.metadata;
-
-                        if (!messages || !Array.isArray(messages) || messages.length === 0) {
-                            console.log('[Webhook] ⚠️ No hay mensajes en este change');
-                            continue;
-                        }
-
-                        // 6. PROCESAR CADA MENSAJE
-                        for (const message of messages) {
-                            const contactName = contacts?.[0]?.profile?.name || 'Cliente';
-                            await processMessage(message, metadata, contactName);
-                        }
-                    }
-                }
-            } catch (bgError: unknown) {
-                const errorMessage = bgError instanceof Error ? bgError.message : 'Unknown error';
-                const errorStack = bgError instanceof Error ? bgError.stack : '';
-                console.error('');
-                console.error('❌ Error en procesamiento background:', errorMessage);
-                console.error('Stack:', errorStack);
-                console.error('');
-            }
-        });
-
-        // 5. RESPONDER 200 INMEDIATAMENTE A META
-        res.sendStatus(200);
-
-    } catch (error: unknown) {
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-        const errorStack = error instanceof Error ? error.stack : '';
-
-        console.error('');
-        console.error('❌'.repeat(30));
-        console.error('[Webhook] ERROR CRÍTICO:', errorMessage);
-        console.error('Stack:', errorStack);
-        console.error('❌'.repeat(30));
-        console.error('');
-
-        // SIEMPRE responder 200 a Meta para evitar reintentos
-        if (!res.headersSent) {
-            res.sendStatus(200);
-        }
+  // Authorization
+  if (provider === 'meta') {
+    if (!isAuthorizedMetaRequest(req as RawBodyRequest)) {
+      res.sendStatus(401);
+      return;
     }
+  } else {
+    if (!isAuthorizedEvolutionRequest(req)) {
+      res.sendStatus(401);
+      return;
+    }
+  }
+
+  const inboundMessages =
+    provider === 'meta' ? normalizeMetaPayload(body as MetaWebhookPayload) : normalizeEvolutionPayload(body);
+
+  if (LOG_WEBHOOK_PAYLOAD) {
+    console.log('[Webhook] inbound', { provider, messages: inboundMessages.length, body });
+  } else {
+    console.log(`[Webhook] inbound provider=${provider} messages=${inboundMessages.length}`);
+  }
+
+  // Always ACK immediately to avoid retries from providers.
+  res.sendStatus(200);
+
+  if (inboundMessages.length === 0) return;
+
+  setImmediate(() => {
+    for (const msg of inboundMessages) {
+      void handleInboundMessage(msg).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error('[Webhook] Failed to handle inbound message', {
+          provider: msg.provider,
+          messageId: msg.messageId,
+          from: msg.from,
+          error: message,
+        });
+      });
+    }
+  });
 });
-
-// =============================================================================
-// PROCESS MESSAGE
-// =============================================================================
-
-async function processMessage(
-    message: WhatsAppMessage,
-    metadata: WhatsAppMetadata | undefined,
-    contactName: string
-): Promise<void> {
-    try {
-        const from = message.from;
-        const messageId = message.id;
-        const timestamp = message.timestamp;
-        const type = message.type;
-
-        console.log('');
-        console.log('🔔 PROCESANDO MENSAJE');
-        console.log('─'.repeat(60));
-        console.log('📱 De:', from);
-        console.log('👤 Nombre:', contactName);
-        console.log('🆔 Message ID:', messageId);
-        console.log('📅 Timestamp:', new Date(parseInt(timestamp) * 1000).toISOString());
-        console.log('📝 Tipo:', type);
-        console.log('📞 Phone Number ID:', metadata?.phone_number_id);
-
-        // EXTRAER TEXTO SEGÚN TIPO DE MENSAJE
-        let text = '';
-
-        switch (type) {
-            case 'text':
-                text = message.text?.body || '';
-                break;
-
-            case 'interactive':
-                if (message.interactive?.button_reply) {
-                    text = message.interactive.button_reply.title;
-                } else if (message.interactive?.list_reply) {
-                    text = message.interactive.list_reply.title;
-                }
-                break;
-
-            case 'location':
-                const lat = message.location?.latitude;
-                const lon = message.location?.longitude;
-                text = `[Ubicación GPS: lat ${lat}, lon ${lon}]`;
-                break;
-
-            case 'image':
-                text = message.image?.caption || '[Imagen recibida]';
-                break;
-
-            case 'audio':
-                text = '[Mensaje de audio recibido]';
-                break;
-
-            default:
-                console.log(`⚠️ Tipo de mensaje no soportado: ${type}`);
-                text = `[Mensaje tipo ${type} recibido]`;
-        }
-
-        console.log('💬 Texto extraído:', text);
-        console.log('─'.repeat(60));
-
-        if (!text || text.startsWith('[')) {
-            console.log('⚠️ Mensaje sin texto procesable, enviando respuesta genérica');
-
-            if (type === 'audio') {
-                await sendWhatsAppMessage(from, '🎤 Recibí tu audio. Por el momento solo puedo leer mensajes de texto. ¿Podrías escribirme tu consulta?');
-            } else if (type === 'image') {
-                await sendWhatsAppMessage(from, '📷 Recibí tu imagen. ¿En qué puedo ayudarte?');
-            }
-            return;
-        }
-
-        // PROCESAR CON OPENAI
-        console.log('🤖 Procesando con OpenAI GPT-4o...');
-        const aiResponse = await getAIResponse(text, from, contactName);
-        console.log('✅ Respuesta de IA:', aiResponse.substring(0, 100) + (aiResponse.length > 100 ? '...' : ''));
-
-        // ENVIAR RESPUESTA
-        console.log('📤 Enviando respuesta a WhatsApp...');
-        await sendWhatsAppMessage(from, aiResponse);
-        console.log('✅ Mensaje enviado exitosamente a', from);
-        console.log('');
-
-    } catch (error: unknown) {
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-        console.error('❌ Error procesando mensaje:', errorMessage);
-
-        // Intentar enviar mensaje de error al usuario
-        try {
-            await sendWhatsAppMessage(
-                message.from,
-                '😅 Disculpa, tuve un problema técnico. ¿Puedes intentar de nuevo en unos segundos?'
-            );
-        } catch {
-            console.error('❌ También falló enviar mensaje de error');
-        }
-    }
-}
-
-// =============================================================================
-// OPENAI INTEGRATION
-// =============================================================================
-
-async function getAIResponse(text: string, phone: string, contactName: string): Promise<string> {
-    try {
-        if (!OPENAI_API_KEY) {
-            console.error('[OpenAI] ❌ API Key no configurada');
-            return '⚙️ El servicio de IA no está configurado. Por favor contacta al soporte.';
-        }
-
-        console.log('[OpenAI] Enviando request...');
-
-        const response = await fetch('https://api.openai.com/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${OPENAI_API_KEY}`
-            },
-            body: JSON.stringify({
-                model: 'gpt-4o',
-                messages: [
-                    {
-                        role: 'system',
-                        content: `Eres ClownBot 🤡, el asistente virtual de ClownVPS - la mejor tienda de vapes en Ecuador.
-
-Tu personalidad:
-- Amigable y profesional
-- Usas emojis moderadamente
-- Respondes de forma concisa pero completa
-- Eres experto en vapes y productos de vapeo
-
-Tu trabajo:
-1. Ayudar a clientes a encontrar el vape perfecto
-2. Responder preguntas sobre productos, precios y disponibilidad
-3. Procesar pedidos y calcular envíos
-4. Dar recomendaciones personalizadas
-
-Información del cliente:
-- Nombre: ${contactName}
-- Teléfono: ${phone}
-
-Reglas:
-- Si no sabes algo, pide disculpas y ofrece contactar a un asesor
-- Siempre mantén un tono amigable
-- Ofrece ayuda adicional al final de cada respuesta`
-                    },
-                    {
-                        role: 'user',
-                        content: text
-                    }
-                ],
-                temperature: 0.7,
-                max_tokens: 500
-            })
-        });
-
-        if (!response.ok) {
-            const errorText = await response.text();
-            console.error('[OpenAI] Error response:', response.status, errorText);
-            throw new Error(`OpenAI API error: ${response.status}`);
-        }
-
-        const data = await response.json() as {
-            choices: Array<{
-                message: {
-                    content: string;
-                };
-            }>;
-        };
-
-        const aiMessage = data.choices[0]?.message?.content;
-
-        if (!aiMessage) {
-            throw new Error('No message content in OpenAI response');
-        }
-
-        console.log('[OpenAI] ✅ Respuesta recibida, tokens usados');
-        return aiMessage;
-
-    } catch (error: unknown) {
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-        console.error('[OpenAI] ❌ Error:', errorMessage);
-        return '😅 Disculpa, estoy teniendo problemas técnicos. ¿Puedes intentar de nuevo en un momento?';
-    }
-}
-
-// =============================================================================
-// WHATSAPP SEND MESSAGE
-// =============================================================================
-
-async function sendWhatsAppMessage(to: string, text: string): Promise<void> {
-    try {
-        if (!WHATSAPP_TOKEN) {
-            console.error('[WhatsApp] ❌ Access Token no configurado');
-            throw new Error('WHATSAPP_ACCESS_TOKEN not configured');
-        }
-
-        if (!PHONE_NUMBER_ID) {
-            console.error('[WhatsApp] ❌ Phone Number ID no configurado');
-            throw new Error('WHATSAPP_PHONE_NUMBER_ID not configured');
-        }
-
-        const url = `https://graph.facebook.com/v18.0/${PHONE_NUMBER_ID}/messages`;
-
-        console.log('[WhatsApp] Enviando a:', to);
-        console.log('[WhatsApp] URL:', url);
-        console.log('[WhatsApp] Mensaje:', text.substring(0, 50) + '...');
-
-        const response = await fetch(url, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${WHATSAPP_TOKEN}`
-            },
-            body: JSON.stringify({
-                messaging_product: 'whatsapp',
-                recipient_type: 'individual',
-                to: to,
-                type: 'text',
-                text: {
-                    preview_url: false,
-                    body: text
-                }
-            })
-        });
-
-        const responseData = await response.json() as {
-            messages?: Array<{ id: string }>;
-            error?: { message: string; code: number };
-        };
-
-        if (!response.ok) {
-            console.error('[WhatsApp] ❌ Error response:', JSON.stringify(responseData));
-            throw new Error(`WhatsApp API error: ${responseData.error?.message || response.status}`);
-        }
-
-        console.log('[WhatsApp] ✅ Mensaje enviado, ID:', responseData.messages?.[0]?.id);
-
-    } catch (error: unknown) {
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-        console.error('[WhatsApp] ❌ Error enviando mensaje:', errorMessage);
-        throw error;
-    }
-}
 
 export default router;

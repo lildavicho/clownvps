@@ -45,10 +45,10 @@ const main = async () => {
     }
 
     await client.end();
-    console.log("\n✅ Conexión y verificación exitosa!");
+    console.log("\nConexion y verificacion exitosa.");
 };
 
 main().catch((e: Error) => {
-    console.error("❌ Error:", e.message);
+    console.error("Error:", e.message);
     process.exit(1);
 });

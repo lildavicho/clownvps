@@ -3,14 +3,13 @@
  * Handles image uploads to ImageKit
  */
 
-import { Router, Request, Response, NextFunction, IRouter } from 'express';
+import { Router, type NextFunction, type Request, type Response, type Router as ExpressRouter } from 'express';
 import multer from 'multer';
 import { uploadImage, deleteImage } from '../services/imagekitService.js';
 import { tenantAuth } from '../middleware/tenantAuth.js';
 import { authorize } from '../middleware/authorize.js';
 
-// Crear router con tipo explícito
-const router: IRouter = Router();
+const router: ExpressRouter = Router();
 
 // Configurar multer
 const upload = multer({
@@ -45,7 +44,7 @@ router.post(
                 filename: req.file.originalname,
                 size: `${(req.file.size / 1024).toFixed(2)} KB`,
                 mimetype: req.file.mimetype,
-                tenant: (req as any).tenant_id
+                tenant: req.tenant_id ?? null,
             });
 
             const result = await uploadImage(
@@ -60,11 +59,12 @@ router.post(
                 fileId: result.fileId
             });
 
-        } catch (error: any) {
-            console.error('[Upload] ❌ Error uploading image:', error);
+        } catch (error: unknown) {
+            const message = error instanceof Error ? error.message : 'Unknown error';
+            console.error('[Upload] Error uploading image:', message);
             res.status(500).json({
                 error: 'Failed to upload image',
-                message: error.message
+                message,
             });
         }
     }
@@ -88,11 +88,12 @@ router.delete(
                 message: 'Image deleted successfully'
             });
 
-        } catch (error: any) {
-            console.error('[Upload] ❌ Error deleting image:', error);
+        } catch (error: unknown) {
+            const message = error instanceof Error ? error.message : 'Unknown error';
+            console.error('[Upload] Error deleting image:', message);
             res.status(500).json({
                 error: 'Failed to delete image',
-                message: error.message
+                message,
             });
         }
     }

@@ -45,7 +45,7 @@ function getJwtSecret(): string {
 
   const env = (process.env.NODE_ENV || 'development').toLowerCase();
   if (env !== 'production') {
-    console.warn('[Auth] ⚠️ JWT_SECRET is missing; using insecure development fallback');
+    console.warn('[Auth] JWT_SECRET is missing; using insecure development fallback');
     return 'clownvps_jwt_secret_2025_secure_key_xyz';
   }
 
@@ -266,21 +266,21 @@ router.post('/login', async (req: Request, res: Response) => {
     );
 
     if (userResult.rows.length === 0) {
-      console.log('[Auth] ❌ User not found:', email);
+      console.log('[Auth] User not found:', email);
       res.status(401).json({ success: false, error: 'Credenciales invalidas' });
       return;
     }
 
     const user = userResult.rows[0];
     if (!user.is_active) {
-      console.log('[Auth] ❌ User inactive:', email);
+      console.log('[Auth] User inactive:', email);
       res.status(403).json({ success: false, error: 'Usuario desactivado' });
       return;
     }
 
     const validPassword = await bcrypt.compare(password, user.password_hash);
     if (!validPassword) {
-      console.log('[Auth] ❌ Invalid password:', email);
+      console.log('[Auth] Invalid password:', email);
       res.status(401).json({ success: false, error: 'Credenciales invalidas' });
       return;
     }
@@ -299,7 +299,7 @@ router.post('/login', async (req: Request, res: Response) => {
     );
 
     if (rolesResult.rows.length === 0) {
-      console.log('[Auth] ❌ No tenant roles:', email);
+      console.log('[Auth] No tenant roles:', email);
       res.status(403).json({ success: false, error: 'Usuario sin acceso a ningun tenant' });
       return;
     }
@@ -313,7 +313,7 @@ router.post('/login', async (req: Request, res: Response) => {
           : null;
 
     if (!selected) {
-      console.log('[Auth] ⚠️ Tenant selection required:', email);
+      console.log('[Auth] Tenant selection required:', email);
       res.status(400).json({
         success: false,
         error: tenant_id ? 'Tenant invalido para este usuario' : 'tenant_id requerido (usuario tiene multiples tenants)',
@@ -324,12 +324,12 @@ router.post('/login', async (req: Request, res: Response) => {
 
     const status = await loadTenantStatus(selected.tenant_id);
     if (!status.exists) {
-      console.log('[Auth] ❌ Tenant not found:', selected.tenant_id);
+      console.log('[Auth] Tenant not found:', selected.tenant_id);
       res.status(403).json({ success: false, error: 'Tenant no encontrado' });
       return;
     }
     if (!status.licenseActive) {
-      console.log('[Auth] ❌ Subscription expired:', selected.tenant_id);
+      console.log('[Auth] Subscription expired:', selected.tenant_id);
       res.status(402).json({ success: false, error: 'Suscripcion expirada' });
       return;
     }
@@ -347,7 +347,7 @@ router.post('/login', async (req: Request, res: Response) => {
       { expiresIn: '7d' }
     );
 
-    console.log('[Auth] ✅ Login successful:', email);
+    console.log('[Auth] Login successful:', email);
 
     res.json({
       success: true,
@@ -364,7 +364,7 @@ router.post('/login', async (req: Request, res: Response) => {
     });
   } catch (error: unknown) {
     if (error instanceof z.ZodError) {
-      console.log('[Auth] ❌ Validation failed:', error.flatten());
+      console.log('[Auth] Validation failed:', error.flatten());
       res.status(400).json({ success: false, error: 'Datos invalidos', details: error.flatten() });
       return;
     }

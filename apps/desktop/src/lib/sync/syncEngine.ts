@@ -7,24 +7,29 @@
  * - Prioritizes: sales (1), inventory (2), products (3)
  */
 
-import { api } from "@/lib/api";
+import { ApiRequestError, api } from "@/lib/api";
 import { getSessionContext } from "@/sync/session";
+import { resolveLastWriteWins } from "@/lib/sync/conflictResolver";
 import {
   getLastSyncTime,
   getPendingOperationsCount,
   getPendingSalesCount,
   getSyncQueue,
   getUnsyncedSales,
+  getCategoriesCache,
   incrementSaleSyncAttempts,
   incrementSyncAttempts,
   initLocalDB,
   markAsSynced,
   markSaleAsSynced,
   setLastSyncTime,
+  updateCategoriesCache,
+  updateCustomersCache,
   updateInventoryCache,
   updateProductsCache,
   type PendingSyncSale,
   type SyncOperation,
+  type Category,
 } from "@/lib/db/localDB";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
@@ -322,6 +327,93 @@ export async function syncProductsCache(): Promise<SyncResult> {
   return result;
 }
 
+export async function syncCategoriesCache(): Promise<SyncResult> {
+  const result: SyncResult = {
+    success: true,
+    synced: 0,
+    failed: 0,
+    errors: [],
+    timestamp: Date.now(),
+  };
+
+  if (!(await refreshOnlineState())) return result;
+
+  try {
+    const response = await api.categories.list();
+    const categories = response.data ?? [];
+    const resolver = resolveLastWriteWins();
+
+    let localCategories: Category[] = [];
+    try {
+      localCategories = getCategoriesCache();
+    } catch {
+      localCategories = [];
+    }
+
+    const localById = new Map<string, Category>(localCategories.map((c) => [c.id, c]));
+    const resolved: Category[] = categories.map((remote) => {
+      const local = localById.get(remote.id);
+      if (!local) return remote;
+      return resolver.resolve(local, remote) as Category;
+    });
+
+    for (const local of localCategories) {
+      if (!categories.some((remote) => remote.id === local.id)) {
+        resolved.push(local);
+      }
+    }
+    try {
+      updateCategoriesCache(resolved);
+    } catch {
+      throw new Error("Local DB no esta listo");
+    }
+    result.synced = resolved.length;
+  } catch (error: unknown) {
+    if (error instanceof ApiRequestError && error.status === 403) {
+      return result;
+    }
+    const message = error instanceof Error ? error.message : "Error desconocido";
+    result.success = false;
+    result.failed = 1;
+    result.errors.push({ id: "categories", error: message });
+  }
+
+  return result;
+}
+
+export async function syncCustomersCache(): Promise<SyncResult> {
+  const result: SyncResult = {
+    success: true,
+    synced: 0,
+    failed: 0,
+    errors: [],
+    timestamp: Date.now(),
+  };
+
+  if (!(await refreshOnlineState())) return result;
+
+  try {
+    const response = await api.customers.list({ limit: 200, offset: 0 });
+    const customers = response.data ?? [];
+    try {
+      updateCustomersCache(customers);
+    } catch {
+      throw new Error("Local DB no esta listo");
+    }
+    result.synced = customers.length;
+  } catch (error: unknown) {
+    if (error instanceof ApiRequestError && error.status === 403) {
+      return result;
+    }
+    const message = error instanceof Error ? error.message : "Error desconocido";
+    result.success = false;
+    result.failed = 1;
+    result.errors.push({ id: "customers", error: message });
+  }
+
+  return result;
+}
+
 export async function forceSyncNow(): Promise<SyncResult> {
   if (isSyncing) {
     return {
@@ -377,6 +469,17 @@ export async function forceSyncNow(): Promise<SyncResult> {
     combined.synced += productsResult.synced;
     combined.failed += productsResult.failed;
     combined.errors.push(...productsResult.errors);
+
+    // Low priority caches
+    const categoriesResult = await syncCategoriesCache();
+    combined.synced += categoriesResult.synced;
+    combined.failed += categoriesResult.failed;
+    combined.errors.push(...categoriesResult.errors);
+
+    const customersResult = await syncCustomersCache();
+    combined.synced += customersResult.synced;
+    combined.failed += customersResult.failed;
+    combined.errors.push(...customersResult.errors);
 
     combined.success = combined.failed === 0;
     if (combined.success) {
@@ -450,6 +553,8 @@ export const syncEngine = {
   syncPendingSales,
   syncInventoryCache,
   syncProductsCache,
+  syncCategoriesCache,
+  syncCustomersCache,
   forceSyncNow,
   getSyncStatus,
   isOnline,

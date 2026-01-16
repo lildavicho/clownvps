@@ -12,7 +12,7 @@ import { useWebSocket } from '@/lib/websocket/client';
 import { cn } from '@/lib/utils';
 
 export function ConnectionStatus() {
-  const { isOnline, pendingSync, isSyncing, forceSync, formatLastSync } = useOffline();
+  const { isOnline, pendingSync, pendingSales, pendingOperations, isSyncing, forceSync, formatLastSync } = useOffline();
   const { isConnected: wsConnected } = useWebSocket();
 
   const status: 'offline' | 'syncing' | 'pending' | 'online' = !isOnline
@@ -24,10 +24,10 @@ export function ConnectionStatus() {
         : 'online';
 
   const config = {
-    online: { icon: <Cloud className="h-3 w-3" />, text: 'Online', variant: 'success' as const },
-    offline: { icon: <CloudOff className="h-3 w-3" />, text: 'Offline', variant: 'danger' as const },
-    syncing: { icon: <RefreshCw className="h-3 w-3 animate-spin" />, text: 'Sync…', variant: 'info' as const },
-    pending: { icon: <Cloud className="h-3 w-3" />, text: `${pendingSync} pend.`, variant: 'warn' as const },
+    online: { icon: <Cloud className="h-3 w-3" />, text: "En línea", variant: "success" as const },
+    offline: { icon: <CloudOff className="h-3 w-3" />, text: "Sin conexión", variant: "danger" as const },
+    syncing: { icon: <RefreshCw className="h-3 w-3 animate-spin" />, text: "Sincronizando", variant: "info" as const },
+    pending: { icon: <Cloud className="h-3 w-3" />, text: `${pendingSync} pendientes`, variant: "warn" as const },
   }[status];
 
   const handleSync = async () => {
@@ -58,19 +58,23 @@ export function ConnectionStatus() {
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-muted">Internet</span>
-              <span>{isOnline ? 'Online' : 'Offline'}</span>
+              <span>{isOnline ? "En línea" : "Sin conexión"}</span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-muted">WebSocket</span>
-              <span>{wsConnected ? 'Conectado' : 'Desconectado'}</span>
+              <span>{wsConnected ? "Conectado" : "Desconectado"}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-muted">Última sync</span>
+              <span className="text-muted">Última sincronización</span>
               <span>{formatLastSync()}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-muted">Pendientes</span>
-              <span>{pendingSync}</span>
+              <span className="text-muted">Ventas pendientes</span>
+              <span>{pendingSales}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-muted">Operaciones pendientes</span>
+              <span>{pendingOperations}</span>
             </div>
             <div className="pt-2 text-[11px] text-muted">
               Click para forzar sincronización manual.

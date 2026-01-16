@@ -197,7 +197,7 @@ async function startServer() {
             await initFirebaseAdmin();
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : String(err);
-            console.warn('[Server] ⚠️ Firebase disabled:', message);
+            console.warn('[Server] Firebase disabled:', message);
         }
 
         // Initialize WebSocket server
@@ -207,18 +207,18 @@ async function startServer() {
         // Start listening (use httpServer instead of app.listen for Socket.IO)
         httpServer.listen(PORT, () => {
             console.log('');
-            console.log('╔════════════════════════════════════════╗');
-            console.log('║   🚀 ClownVPS API Server Running      ║');
-            console.log('╚════════════════════════════════════════╝');
+            console.log('============================================================');
+            console.log('ClownVPS API Server');
+            console.log('============================================================');
             console.log('');
-            console.log(`📍 URL:         http://localhost:${PORT}`);
-            console.log(`🏥 Health:      http://localhost:${PORT}/health`);
-            console.log(`🔐 Login:       POST http://localhost:${PORT}/api/auth/login`);
-            console.log(`🌍 Environment: ${NODE_ENV}`);
-            console.log(`💾 Database:    ${dbConnected ? 'connected' : 'disconnected'}`);
-            console.log('🔌 WebSocket:   enabled');
-            console.log(`🔔 Firebase:    ${admin.apps.length > 0 ? 'configured' : 'disabled'}`);
-            console.log(`📷 ImageKit:    ${isImageKitConfigured() ? 'configured' : 'not configured'}`);
+            console.log(`URL:          http://localhost:${PORT}`);
+            console.log(`Health:       http://localhost:${PORT}/health`);
+            console.log(`Login:        POST http://localhost:${PORT}/api/auth/login`);
+            console.log(`Environment:  ${NODE_ENV}`);
+            console.log(`Database:     ${dbConnected ? 'connected' : 'disconnected'}`);
+            console.log('WebSocket:    enabled');
+            console.log(`Firebase:     ${admin.apps.length > 0 ? 'configured' : 'disabled'}`);
+            console.log(`ImageKit:     ${isImageKitConfigured() ? 'configured' : 'not configured'}`);
             console.log('');
         });
     } catch (error) {

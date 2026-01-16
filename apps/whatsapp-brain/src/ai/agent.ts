@@ -46,13 +46,13 @@ async function executeToolCall(toolCall: ToolCall, phoneNumber: string): Promise
       const firstProduct = products[0];
       if (products.length > 0 && firstProduct?.image_url) {
         const imageUrl = firstProduct.image_url;
-        const caption = `📦 ${firstProduct.brand ?? ''} ${firstProduct.model ?? ''}
+        const caption = `${firstProduct.brand ?? ''} ${firstProduct.model ?? ''}
 
-🍓 Sabor: ${firstProduct.flavor ?? 'N/A'}
-💨 Nicotina: ${firstProduct.nicotine ?? 'N/A'}
+Sabor: ${firstProduct.flavor ?? 'N/A'}
+Nicotina: ${firstProduct.nicotine ?? 'N/A'}
 Puffs: ${firstProduct.puffs ?? 'N/A'}
-💰 Precio: $${firstProduct.price}
-📦 Stock: ${firstProduct.stock} disponibles`;
+Precio: $${firstProduct.price}
+Stock: ${firstProduct.stock} disponibles`;
 
         try {
           await evolutionService.sendImage(phoneNumber, imageUrl, caption);

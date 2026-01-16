@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "concurrently -n api,desktop,whatsapp -c green,cyan,magenta \"pnpm --filter @clownvaps/api dev\" \"pnpm --filter @clownvaps/desktop dev\" \"pnpm --filter @clownvaps/whatsapp-brain dev\"",
     "build": "pnpm -r build",
+    "test": "pnpm -r --if-present test",
     "typecheck": "pnpm -r typecheck",
     "dev:desktop": "pnpm --filter @clownvaps/desktop dev",
     "build:desktop": "pnpm --filter @clownvaps/desktop build",

@@ -11,6 +11,8 @@ interface UseOfflineResult {
     isOnline: boolean;
     lastSync: Date | null;
     pendingSync: number;
+    pendingSales: number;
+    pendingOperations: number;
     isSyncing: boolean;
     forceSync: () => Promise<SyncResult>;
     formatLastSync: () => string;
@@ -109,6 +111,8 @@ export function useOffline(): UseOfflineResult {
         isOnline: status.isOnline,
         lastSync: status.lastSync ? new Date(status.lastSync) : null,
         pendingSync: status.pendingSales + status.pendingOperations,
+        pendingSales: status.pendingSales,
+        pendingOperations: status.pendingOperations,
         isSyncing: status.isSyncing,
         forceSync,
         formatLastSync,

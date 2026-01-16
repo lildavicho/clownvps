@@ -10,7 +10,9 @@ import { Input } from "@/components/ui/input";
 import { Modal, ModalBody, ModalClose, ModalContent, ModalFooter, ModalHeader, ModalTitle } from "@/components/ui/modal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/components/ui/toast";
+import { useOffline } from "@/hooks/useOffline";
 import { api, type Category } from "@/lib/api";
+import { getCategoriesCache } from "@/lib/db/localDB";
 
 const CATEGORY_COLORS = [
   { bg: "bg-emerald-500/20", ring: "ring-emerald-500" },
@@ -33,6 +35,7 @@ function toOptional(value: string): string | undefined {
 export const CategoriesPage = () => {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { isOnline } = useOffline();
 
   const [search, setSearch] = useState<string>("");
   const [isCreateOpen, setIsCreateOpen] = useState<boolean>(false);
@@ -45,8 +48,16 @@ export const CategoriesPage = () => {
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
   const categoriesQuery = useQuery({
-    queryKey: ["categories"],
+    queryKey: ["categories", isOnline],
     queryFn: async (): Promise<Category[]> => {
+      if (!isOnline) {
+        try {
+          return getCategoriesCache();
+        } catch {
+          return [];
+        }
+      }
+
       const response = await api.categories.list();
       return response.data ?? [];
     },
@@ -64,6 +75,14 @@ export const CategoriesPage = () => {
   const totalProducts = useMemo(() => categories.reduce((sum, c) => sum + (c.product_count ?? 0), 0), [categories]);
 
   const openCreate = () => {
+    if (!isOnline) {
+      toast({
+        title: "Sin conexión",
+        description: "No se pueden crear categorías sin conexión. Vuelve a intentarlo cuando haya internet.",
+        variant: "warning",
+      });
+      return;
+    }
     setFormName("");
     setFormDesc("");
     setFormColorIndex(Math.floor(Math.random() * CATEGORY_COLORS.length));
@@ -72,6 +91,14 @@ export const CategoriesPage = () => {
   };
 
   const openEdit = (category: Category) => {
+    if (!isOnline) {
+      toast({
+        title: "Sin conexión",
+        description: "No se pueden editar categorías sin conexión. Vuelve a intentarlo cuando haya internet.",
+        variant: "warning",
+      });
+      return;
+    }
     setFormName(category.name);
     setFormDesc(category.description ?? "");
     setFormColorIndex(category.color_index ?? 0);
@@ -86,6 +113,14 @@ export const CategoriesPage = () => {
   };
 
   const handleCreate = async () => {
+    if (!isOnline) {
+      toast({
+        title: "Sin conexión",
+        description: "No se pueden crear categorías sin conexión. Vuelve a intentarlo cuando haya internet.",
+        variant: "warning",
+      });
+      return;
+    }
     if (!formName.trim()) {
       toast({ title: "Nombre requerido", description: "Escribe un nombre para la categoría.", variant: "warning" });
       return;
@@ -111,6 +146,14 @@ export const CategoriesPage = () => {
 
   const handleUpdate = async () => {
     if (!editing) return;
+    if (!isOnline) {
+      toast({
+        title: "Sin conexión",
+        description: "No se pueden guardar cambios sin conexión. Vuelve a intentarlo cuando haya internet.",
+        variant: "warning",
+      });
+      return;
+    }
     if (!formName.trim()) {
       toast({ title: "Nombre requerido", description: "Escribe un nombre para la categoría.", variant: "warning" });
       return;
@@ -136,6 +179,14 @@ export const CategoriesPage = () => {
 
   const handleDelete = async () => {
     if (!deleteId) return;
+    if (!isOnline) {
+      toast({
+        title: "Sin conexión",
+        description: "No se pueden eliminar categorías sin conexión. Vuelve a intentarlo cuando haya internet.",
+        variant: "warning",
+      });
+      return;
+    }
     setIsSaving(true);
     try {
       await api.categories.delete(deleteId);
@@ -176,6 +227,12 @@ export const CategoriesPage = () => {
           Agregar Categoría
         </Button>
       </div>
+
+      {!isOnline ? (
+        <div className="rounded-xl border border-border/60 bg-panel px-4 py-3 text-sm text-muted">
+          Sin conexión: mostrando datos del cache local (pueden estar desactualizados).
+        </div>
+      ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Card>

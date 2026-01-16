@@ -7,6 +7,11 @@ import { useAuth } from "@/contexts/AuthContext";
 import { clearAllCache } from "@/lib/db/localDB";
 import { useOffline } from "@/hooks/useOffline";
 
+// Super Admin Components
+import { TenantList } from "@/components/admin/TenantList";
+import { SystemLogs } from "@/components/admin/SystemLogs";
+import { GlobalMetrics } from "@/components/admin/GlobalMetrics";
+
 export function SuperAdminDashboard() {
   const { toast } = useToast();
   const { user } = useAuth();
@@ -128,8 +133,18 @@ export function SuperAdminDashboard() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Global Metrics Section */}
+      <GlobalMetrics />
+
+      {/* Tenant Management Section */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <TenantList />
+        <SystemLogs />
+      </div>
     </div>
   );
 }
 
 export default SuperAdminDashboard;
+

@@ -435,6 +435,7 @@ export interface Category {
     color_index: number;
     product_count: number;
     created_at: string;
+    updated_at?: string;
 }
 
 export const categories = {

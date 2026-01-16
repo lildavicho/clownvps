@@ -14,7 +14,10 @@
     "build:electron": "tsc -p tsconfig.electron.json",
     "dist": "pnpm run build && electron-builder --win nsis",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
-    "lint": "echo \"lint not configured\""
+    "lint": "echo \"lint not configured\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.1",
@@ -42,6 +45,7 @@
     "zustand": "^4.5.4"
   },
   "devDependencies": {
+    "@playwright/test": "^1.50.0",
     "@types/node": "^20.15.1",
     "@types/react": "^18.3.4",
     "@types/react-dom": "^18.3.0",
@@ -54,6 +58,7 @@
     "tailwindcss": "^3.4.10",
     "typescript": "^5.5.4",
     "vite": "^5.4.4",
+    "vitest": "^2.0.0",
     "wait-on": "^7.2.0"
   },
   "build": {

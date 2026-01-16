@@ -126,7 +126,7 @@ async function main(): Promise<void> {
         }
 
         console.log('');
-        console.log('[Bootstrap] ✅ Admin user ready');
+        console.log('[Bootstrap] Admin user ready');
         console.log(`[Bootstrap] Email: ${email}`);
         console.log(`[Bootstrap] Password: ${password}`);
         console.log(`[Bootstrap] Tenant: ${tenantId}`);
@@ -139,6 +139,6 @@ async function main(): Promise<void> {
 
 main().catch((err: unknown) => {
     const message = err instanceof Error ? err.message : String(err);
-    console.error('[Bootstrap] ❌ Failed:', message);
+    console.error('[Bootstrap] Failed:', message);
     process.exit(1);
 });

@@ -8,7 +8,7 @@
 import type { Database as SqlJsDatabase } from "sql.js";
 
 import { getDb } from "@/db";
-import type { Product as ApiProduct } from "@/lib/api";
+import type { Category as ApiCategory, Customer as ApiCustomer, Product as ApiProduct } from "@/lib/api";
 
 export type Database = SqlJsDatabase;
 
@@ -35,6 +35,8 @@ export type InventoryItem = {
 };
 
 export type Product = ApiProduct;
+export type Category = ApiCategory;
+export type Customer = ApiCustomer;
 
 export type PendingSyncSale = {
   id: string;
@@ -89,6 +91,26 @@ function ensureTables(h: DbHandle): void {
   h.run(
     `
       create table if not exists products_cache (
+        id text primary key,
+        data text not null,
+        last_synced integer not null
+      );
+    `
+  );
+
+  h.run(
+    `
+      create table if not exists categories_cache (
+        id text primary key,
+        data text not null,
+        last_synced integer not null
+      );
+    `
+  );
+
+  h.run(
+    `
+      create table if not exists customers_cache (
         id text primary key,
         data text not null,
         last_synced integer not null
@@ -215,6 +237,94 @@ export function getProductsCache(): Product[] {
   }
 
   return products;
+}
+
+// =============================================================================
+// CATEGORIES CACHE
+// =============================================================================
+
+export function updateCategoriesCache(categories: Category[]): void {
+  const h = ensureReady();
+  const now = Date.now();
+
+  h.transaction(() => {
+    h.run("delete from categories_cache;");
+    for (const category of categories) {
+      h.run("insert into categories_cache (id, data, last_synced) values (?, ?, ?);", [
+        category.id,
+        JSON.stringify(category),
+        now,
+      ]);
+    }
+  });
+
+  h.run(
+    "insert into sync_metadata (key, value, updated_at) values (?, ?, ?) on conflict(key) do update set value=excluded.value, updated_at=excluded.updated_at;",
+    ["categories_last_sync", String(now), now]
+  );
+}
+
+export function getCategoriesCache(): Category[] {
+  const h = ensureReady();
+  const rows = h.all("select data from categories_cache order by last_synced desc;");
+  const categories: Category[] = [];
+
+  for (const rowUnknown of rows) {
+    const row = asRow(rowUnknown);
+    const data = row ? toString(row.data) : null;
+    if (!data) continue;
+    try {
+      categories.push(JSON.parse(data) as Category);
+    } catch {
+      // ignore bad rows
+    }
+  }
+
+  return categories;
+}
+
+// =============================================================================
+// CUSTOMERS CACHE
+// =============================================================================
+
+export function updateCustomersCache(customers: Customer[]): void {
+  const h = ensureReady();
+  const now = Date.now();
+
+  h.transaction(() => {
+    h.run("delete from customers_cache;");
+    for (const customer of customers) {
+      h.run("insert into customers_cache (id, data, last_synced) values (?, ?, ?);", [
+        customer.id,
+        JSON.stringify(customer),
+        now,
+      ]);
+    }
+  });
+
+  h.run(
+    "insert into sync_metadata (key, value, updated_at) values (?, ?, ?) on conflict(key) do update set value=excluded.value, updated_at=excluded.updated_at;",
+    ["customers_last_sync", String(now), now]
+  );
+}
+
+export function getCustomersCache(): Customer[] {
+  const h = ensureReady();
+  const rows = h.all("select data from customers_cache order by last_synced desc;");
+  const customers: Customer[] = [];
+
+  for (const rowUnknown of rows) {
+    const row = asRow(rowUnknown);
+    const data = row ? toString(row.data) : null;
+    if (!data) continue;
+    try {
+      customers.push(JSON.parse(data) as Customer);
+    } catch {
+      // ignore bad rows
+    }
+  }
+
+  return customers;
 }
 
 // =============================================================================
@@ -457,6 +567,8 @@ export function clearAllCache(): void {
   const h = ensureReady();
   h.transaction(() => {
     h.run("delete from products_cache;");
+    h.run("delete from categories_cache;");
+    h.run("delete from customers_cache;");
     h.run("delete from inventory_cache;");
     h.run("delete from sales_pending_sync;");
     h.run("delete from sync_queue;");
@@ -477,6 +589,10 @@ export const localDB = {
   getInventoryCache,
   updateProductsCache,
   getProductsCache,
+  updateCategoriesCache,
+  getCategoriesCache,
+  updateCustomersCache,
+  getCustomersCache,
   getUnsyncedSales,
   getPendingSalesCount,
   markSaleAsSynced,

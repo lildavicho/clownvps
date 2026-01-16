@@ -73,20 +73,20 @@ function loadServiceAccountFromFile(credentialsPath: string): admin.ServiceAccou
             ]
                 .filter(Boolean)
                 .join(', ');
-            console.warn(`[Firebase] ⚠️ Credentials file is missing required fields: ${missing}`);
+            console.warn(`[Firebase] Credentials file is missing required fields: ${missing}`);
             return undefined;
         }
 
         const keyIssue = getPrivateKeyIssue(privateKey);
         if (keyIssue) {
-            console.warn(`[Firebase] ⚠️ Credentials file has an invalid private key (${keyIssue}).`);
+            console.warn(`[Firebase] Credentials file has an invalid private key (${keyIssue}).`);
             return undefined;
         }
 
         return { projectId, clientEmail, privateKey };
     } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
-        console.warn('[Firebase] ⚠️ Failed to read credentials file:', message);
+        console.warn('[Firebase] Failed to read credentials file:', message);
         return undefined;
     }
 }
@@ -100,7 +100,7 @@ function loadServiceAccountFromEnv(): admin.ServiceAccount | undefined {
 
     const keyIssue = getPrivateKeyIssue(privateKey);
     if (keyIssue) {
-        console.warn(`[Firebase] ⚠️ Environment private key looks invalid (${keyIssue}).`);
+        console.warn(`[Firebase] Environment private key looks invalid (${keyIssue}).`);
         return undefined;
     }
 
@@ -113,7 +113,7 @@ function loadServiceAccountFromEnv(): admin.ServiceAccount | undefined {
 export async function initFirebaseAdmin(): Promise<void> {
     try {
         if (admin.apps.length > 0) {
-            console.log('[Firebase] ✅ Already initialized');
+            console.log('[Firebase] Already initialized');
             return;
         }
 
@@ -127,7 +127,7 @@ export async function initFirebaseAdmin(): Promise<void> {
         let serviceAccount: admin.ServiceAccount | undefined;
 
         if (fs.existsSync(defaultCredentialsPath)) {
-            console.log('[Firebase] 📁 Reading credentials from file:', defaultCredentialsPath);
+            console.log('[Firebase] Reading credentials from file:', defaultCredentialsPath);
             serviceAccount = loadServiceAccountFromFile(defaultCredentialsPath);
         }
 
@@ -137,29 +137,29 @@ export async function initFirebaseAdmin(): Promise<void> {
                 : path.resolve(apiRoot, explicitCredentialsPath);
 
             if (fs.existsSync(resolvedPath)) {
-                console.log('[Firebase] 📁 Reading credentials from file:', resolvedPath);
+                console.log('[Firebase] Reading credentials from file:', resolvedPath);
                 serviceAccount = loadServiceAccountFromFile(resolvedPath);
             } else {
-                console.warn('[Firebase] ⚠️ Credentials path not found:', resolvedPath);
+                console.warn('[Firebase] Credentials path not found:', resolvedPath);
             }
         }
 
         if (!serviceAccount) {
             if (process.env.FIREBASE_PRIVATE_KEY && !process.env.FIREBASE_PRIVATE_KEY.includes('END PRIVATE KEY')) {
                 console.warn(
-                    '[Firebase] ⚠️ `FIREBASE_PRIVATE_KEY` seems truncated (missing `END PRIVATE KEY`). Use a JSON key file or fix env vars.'
+                    '[Firebase] FIREBASE_PRIVATE_KEY seems truncated (missing `END PRIVATE KEY`). Use a JSON key file or fix env vars.'
                 );
             }
 
             const envAccount = loadServiceAccountFromEnv();
             if (envAccount) {
-                console.log('[Firebase] 📝 Reading credentials from environment variables');
+                console.log('[Firebase] Reading credentials from environment variables');
                 serviceAccount = envAccount;
             }
         }
 
         if (!serviceAccount) {
-            console.warn('[Firebase] ⚠️ No credentials found. Push notifications will be disabled.');
+            console.warn('[Firebase] No credentials found. Push notifications will be disabled.');
             console.warn(
                 '[Firebase] Add `apps/api/firebase-credentials.json` or set `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`.'
             );
@@ -170,19 +170,19 @@ export async function initFirebaseAdmin(): Promise<void> {
             credential: admin.credential.cert(serviceAccount),
         });
 
-        console.log('[Firebase] ✅ Initialized');
-        console.log('[Firebase] 🎉 Firebase Admin SDK initialized successfully');
+        console.log('[Firebase] Initialized');
+        console.log('[Firebase] Firebase Admin SDK initialized successfully');
     } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
-        console.error('[Firebase] ❌ Failed to initialize:', message);
+        console.error('[Firebase] Failed to initialize:', message);
 
         if (message.includes('Invalid PEM formatted message')) {
             console.error(
-                '[Firebase] 🔎 Private key must be the full PEM (BEGIN/END lines) with real newlines (or `\\\\n` that get converted).'
+                '[Firebase] Private key must be the full PEM (BEGIN/END lines) with real newlines (or `\\\\n` that get converted).'
             );
         }
 
-        console.warn('[Firebase] ⚠️ Continuing without Firebase. Push notifications disabled.');
+        console.warn('[Firebase] Continuing without Firebase. Push notifications disabled.');
     }
 }
 
@@ -198,7 +198,7 @@ interface NotificationData {
  */
 export async function sendPushNotification(token: string, notification: NotificationData): Promise<boolean> {
     if (admin.apps.length === 0) {
-        console.warn('[Firebase] ⚠️ Push notification skipped: Firebase not initialized');
+        console.warn('[Firebase] Push notification skipped: Firebase not initialized');
         return false;
     }
 
@@ -224,11 +224,11 @@ export async function sendPushNotification(token: string, notification: Notifica
         };
 
         const messageId = await getMessaging().send(message);
-        console.log(`[Firebase] ✅ Notification sent: ${messageId} (${token.substring(0, 20)}...)`);
+        console.log(`[Firebase] Notification sent: ${messageId} (${token.substring(0, 20)}...)`);
         return true;
     } catch (error: unknown) {
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-        console.error('[Firebase] ❌ Failed to send notification:', errorMessage);
+        console.error('[Firebase] Failed to send notification:', errorMessage);
 
         // Handle invalid token - remove from database
         if (errorMessage.includes('not-registered') || errorMessage.includes('invalid-registration-token')) {
@@ -245,9 +245,9 @@ export async function sendPushNotification(token: string, notification: Notifica
 async function removeInvalidToken(token: string): Promise<void> {
     try {
         await pool.query('DELETE FROM admin_devices WHERE fcm_token = $1', [token]);
-        console.log('[Firebase] ✅ Removed invalid token from database');
+        console.log('[Firebase] Removed invalid token from database');
     } catch (error) {
-        console.error('[Firebase] ❌ Error removing invalid token:', error);
+        console.error('[Firebase] Error removing invalid token:', error);
     }
 }
 
@@ -261,7 +261,7 @@ export async function getAdminTokens(): Promise<string[]> {
         );
         return result.rows.map(row => row.fcm_token);
     } catch (error) {
-        console.error('[Firebase] ❌ Error getting admin tokens:', error);
+        console.error('[Firebase] Error getting admin tokens:', error);
         return [];
     }
 }
@@ -275,7 +275,7 @@ export async function getAdminTokensByTenant(tenantId: string): Promise<string[]
         return result.rows.map(row => row.fcm_token);
     } catch (error) {
         // Backwards compatibility if tenant_id column doesn't exist yet
-        console.error('[Firebase] ❌ Error getting admin tokens for tenant, falling back:', error);
+        console.error('[Firebase] Error getting admin tokens for tenant, falling back:', error);
         return getAdminTokens();
     }
 }
@@ -295,7 +295,7 @@ export async function notifyNewPendingSale(saleData: PendingSaleNotification): P
     const tokens = await getAdminTokens();
 
     if (tokens.length === 0) {
-        console.log('[Firebase] ℹ️ No admin devices registered for notifications');
+        console.log('[Firebase] No admin devices registered for notifications');
         return;
     }
 
@@ -317,14 +317,14 @@ export async function notifyNewPendingSale(saleData: PendingSaleNotification): P
     const results = await Promise.allSettled(tokens.map(token => sendPushNotification(token, notification)));
 
     const successful = results.filter(r => r.status === 'fulfilled' && r.value).length;
-    console.log(`[Firebase] ✅ Sent ${successful}/${tokens.length} notifications for order ${saleData.order_number}`);
+    console.log(`[Firebase] Sent ${successful}/${tokens.length} notifications for order ${saleData.order_number}`);
 }
 
 export async function notifyNewPendingSaleForTenant(tenantId: string, saleData: PendingSaleNotification): Promise<void> {
     const tokens = await getAdminTokensByTenant(tenantId);
 
     if (tokens.length === 0) {
-        console.log('[Firebase] ℹ️ No admin devices registered for notifications');
+        console.log('[Firebase] No admin devices registered for notifications');
         return;
     }
 
@@ -345,7 +345,7 @@ export async function notifyNewPendingSaleForTenant(tenantId: string, saleData: 
 
     const results = await Promise.allSettled(tokens.map(token => sendPushNotification(token, notification)));
     const successful = results.filter(r => r.status === 'fulfilled' && r.value).length;
-    console.log(`[Firebase] ✅ Sent ${successful}/${tokens.length} notifications for order ${saleData.order_number}`);
+    console.log(`[Firebase] Sent ${successful}/${tokens.length} notifications for order ${saleData.order_number}`);
 }
 
 /**
@@ -392,10 +392,10 @@ export async function registerDevice(
             [tenantId, fcmToken, deviceName || null, platform || 'desktop', adminId || null]
         );
 
-        console.log(`[Firebase] ✅ Device registered: ${result.rows[0].id}`);
+        console.log(`[Firebase] Device registered: ${result.rows[0].id}`);
         return result.rows[0].id;
     } catch (error) {
-        console.error('[Firebase] ❌ Error registering device:', error);
+        console.error('[Firebase] Error registering device:', error);
         throw error;
     }
 }

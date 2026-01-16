@@ -2,7 +2,7 @@ import axios from 'axios';
 
 const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY;
 
-// Coordenadas de la tienda - ⚠️ CAMBIA a las coordenadas reales de tu tienda
+// Coordenadas de la tienda (configurables por variables de entorno)
 const STORE_COORDS = {
   lat: parseFloat(process.env.STORE_LAT || '-0.1807'),
   lon: parseFloat(process.env.STORE_LON || '-78.4678')
@@ -76,7 +76,7 @@ async function geocodeAddress(address: string): Promise<GeocodeResult> {
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Error desconocido';
     console.error('Geocoding error:', message);
-    throw new Error('No pude encontrar esa dirección. ¿Puedes enviar tu ubicación por GPS? 📍');
+    throw new Error('No pude encontrar esa dirección. ¿Puedes enviar tu ubicación por GPS?');
   }
 }
 

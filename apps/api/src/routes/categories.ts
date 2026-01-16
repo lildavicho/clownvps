@@ -30,6 +30,7 @@ type CategoryRow = {
   description: string | null;
   color_index: number;
   created_at: string;
+  updated_at: string;
   product_count: string | number;
 };
 
@@ -59,6 +60,7 @@ router.get(
           c.description,
           c.color_index,
           c.created_at,
+          c.updated_at,
           coalesce(count(p.id), 0) as product_count
         from public.categories c
         left join public.products p
@@ -66,7 +68,7 @@ router.get(
           and p.category_id = c.id
           and p.active = true
         where c.tenant_id = $1
-        group by c.id, c.tenant_id, c.name, c.description, c.color_index, c.created_at
+        group by c.id, c.tenant_id, c.name, c.description, c.color_index, c.created_at, c.updated_at
         order by c.created_at desc
       `,
       [tenantId]
@@ -79,6 +81,7 @@ router.get(
       description: row.description,
       color_index: row.color_index,
       created_at: row.created_at,
+      updated_at: row.updated_at,
       product_count: toNumber(row.product_count),
     }));
 
@@ -106,7 +109,7 @@ router.post(
         `
           insert into public.categories (tenant_id, name, description, color_index)
           values ($1, $2, $3, $4)
-          returning id, tenant_id, name, description, color_index, created_at, 0::int as product_count
+          returning id, tenant_id, name, description, color_index, created_at, updated_at, 0::int as product_count
         `,
         [tenantId, parsed.data.name, parsed.data.description ?? null, parsed.data.color_index ?? 0]
       );
@@ -121,6 +124,7 @@ router.post(
           description: row.description,
           color_index: row.color_index,
           created_at: row.created_at,
+          updated_at: row.updated_at,
           product_count: 0,
         },
       });
@@ -167,7 +171,7 @@ router.put(
             color_index = coalesce($5, color_index),
             updated_at = now()
           where tenant_id = $1 and id = $2
-          returning id, tenant_id, name, description, color_index, created_at, 0::int as product_count
+          returning id, tenant_id, name, description, color_index, created_at, updated_at, 0::int as product_count
         `,
         [tenantId, id, name, description, colorIndex]
       );
@@ -187,6 +191,7 @@ router.put(
           description: row.description,
           color_index: row.color_index,
           created_at: row.created_at,
+          updated_at: row.updated_at,
           product_count: 0,
         },
       });
@@ -232,4 +237,3 @@ router.delete(
 );
 
 export default router;
-

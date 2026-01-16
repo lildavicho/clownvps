@@ -8,10 +8,13 @@ const envSchema = z.object({
 
   DATABASE_URL: z.string().min(1),
   OPENAI_API_KEY: z.string().min(1),
-  WHATSAPP_API_URL: z.string().min(1),
+  WHATSAPP_API_URL: z.string().optional(),
+  EVOLUTION_API_URL: z.string().optional(),
   GOOGLE_MAPS_KEY: z.string().optional(),
+  GOOGLE_MAPS_API_KEY: z.string().optional(),
 
   WHATSAPP_API_KEY: z.string().optional(),
+  EVOLUTION_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().optional(),
   OPENAI_VISION_MODEL: z.string().optional(),
   ADMIN_PHONES: z.string().optional(),
@@ -25,6 +28,14 @@ const parsed = envSchema.safeParse(process.env);
 if (!parsed.success) {
   throw new Error(`Invalid environment: ${parsed.error.message}`);
 }
+
+const whatsappApiUrlRaw = parsed.data.WHATSAPP_API_URL ?? parsed.data.EVOLUTION_API_URL ?? null;
+if (!whatsappApiUrlRaw) {
+  throw new Error("Missing WhatsApp provider URL. Set WHATSAPP_API_URL (or EVOLUTION_API_URL).");
+}
+
+const googleMapsKeyRaw = parsed.data.GOOGLE_MAPS_KEY ?? parsed.data.GOOGLE_MAPS_API_KEY ?? null;
+const whatsappApiKeyRaw = parsed.data.WHATSAPP_API_KEY ?? parsed.data.EVOLUTION_API_KEY ?? undefined;
 
 const normalizePhone = (value: string) => value.replace(/[^\d]/g, "");
 
@@ -44,9 +55,9 @@ export const config = {
 
   databaseUrl: parsed.data.DATABASE_URL,
   openaiApiKey: parsed.data.OPENAI_API_KEY,
-  whatsappApiUrl: parsed.data.WHATSAPP_API_URL.replace(/\/+$/, ""),
-  whatsappApiKey: parsed.data.WHATSAPP_API_KEY,
-  googleMapsKey: parsed.data.GOOGLE_MAPS_KEY ?? null,
+  whatsappApiUrl: whatsappApiUrlRaw.replace(/\/+$/, ""),
+  whatsappApiKey: whatsappApiKeyRaw,
+  googleMapsKey: googleMapsKeyRaw,
 
   openaiModel: parsed.data.OPENAI_MODEL ?? "gpt-4o-mini",
   openaiVisionModel: parsed.data.OPENAI_VISION_MODEL ?? "gpt-4o-mini",

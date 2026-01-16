@@ -22,31 +22,30 @@ function main() {
   const markerPath = path.join(electronRoot, 'path.txt');
 
   if (fs.existsSync(markerPath)) {
-    log('✅ Electron is installed');
+    log('Electron is installed');
     return;
   }
 
   const installScript = path.join(electronRoot, 'install.js');
   if (!fs.existsSync(installScript)) {
-    fail(`❌ Could not find install script at ${installScript}`);
+    fail(`Could not find install script at ${installScript}`);
   }
 
-  log('📦 Electron binary missing. Downloading...');
+  log('Electron binary missing. Downloading...');
   const result = spawnSync(process.execPath, [installScript], {
     stdio: 'inherit',
     env: process.env,
   });
 
   if (result.status !== 0) {
-    fail(`❌ Electron install failed (exit ${result.status ?? 'unknown'})`);
+    fail(`Electron install failed (exit ${result.status ?? 'unknown'})`);
   }
 
   if (!fs.existsSync(markerPath)) {
-    fail('❌ Electron install finished but `path.txt` is still missing');
+    fail('Electron install finished but `path.txt` is still missing');
   }
 
-  log('✅ Electron installed successfully');
+  log('Electron installed successfully');
 }
 
 main();
-

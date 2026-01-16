@@ -10,7 +10,9 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Modal, ModalBody, ModalClose, ModalContent, ModalFooter, ModalHeader, ModalTitle } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
+import { useOffline } from "@/hooks/useOffline";
 import { api, type Customer, type CreateCustomerData } from "@/lib/api";
+import { getCustomersCache } from "@/lib/db/localDB";
 
 type CustomerFormState = {
   name: string;
@@ -38,6 +40,7 @@ function toOptional(value: string): string | undefined {
 export function CustomersPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { isOnline } = useOffline();
 
   const [search, setSearch] = useState<string>("");
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
@@ -48,8 +51,25 @@ export function CustomersPage() {
   const querySearch = useMemo(() => search.trim(), [search]);
 
   const customersQuery = useQuery({
-    queryKey: ["customers", querySearch],
+    queryKey: ["customers", querySearch, isOnline],
     queryFn: async (): Promise<Customer[]> => {
+      if (!isOnline) {
+        let cached: Customer[] = [];
+        try {
+          cached = getCustomersCache();
+        } catch {
+          cached = [];
+        }
+
+        const q = querySearch.toLowerCase();
+        if (!q) return cached;
+
+        return cached.filter((c) => {
+          const haystack = `${c.name} ${c.phone ?? ""} ${c.email ?? ""} ${c.address ?? ""}`.toLowerCase();
+          return haystack.includes(q);
+        });
+      }
+
       const response = await api.customers.list({
         search: querySearch || undefined,
         limit: 200,
@@ -61,12 +81,28 @@ export function CustomersPage() {
   });
 
   const openCreate = () => {
+    if (!isOnline) {
+      toast({
+        title: "Sin conexión",
+        description: "No se pueden crear clientes sin conexión. Vuelve a intentarlo cuando haya internet.",
+        variant: "warning",
+      });
+      return;
+    }
     setEditing(null);
     setForm(emptyForm());
     setIsModalOpen(true);
   };
 
   const openEdit = (customer: Customer) => {
+    if (!isOnline) {
+      toast({
+        title: "Sin conexión",
+        description: "No se pueden editar clientes sin conexión. Vuelve a intentarlo cuando haya internet.",
+        variant: "warning",
+      });
+      return;
+    }
     setEditing(customer);
     setForm({
       name: customer.name,
@@ -85,6 +121,14 @@ export function CustomersPage() {
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!isOnline) {
+      toast({
+        title: "Sin conexión",
+        description: "No se pueden guardar cambios sin conexión. Vuelve a intentarlo cuando haya internet.",
+        variant: "warning",
+      });
+      return;
+    }
     const parsed = customerSchema.safeParse({
       name: form.name.trim(),
       phone: toOptional(form.phone),
@@ -133,6 +177,14 @@ export function CustomersPage() {
   };
 
   const handleDelete = async (customer: Customer) => {
+    if (!isOnline) {
+      toast({
+        title: "Sin conexión",
+        description: "No se pueden eliminar clientes sin conexión. Vuelve a intentarlo cuando haya internet.",
+        variant: "warning",
+      });
+      return;
+    }
     const ok = window.confirm(`Eliminar cliente "${customer.name}"? Esta accion no se puede deshacer.`);
     if (!ok) return;
 
@@ -162,6 +214,12 @@ export function CustomersPage() {
           Agregar cliente
         </Button>
       </div>
+
+      {!isOnline ? (
+        <div className="rounded-xl border border-border/60 bg-panel px-4 py-3 text-sm text-muted">
+          Sin conexión: mostrando datos del cache local (pueden estar desactualizados).
+        </div>
+      ) : null}
 
       <Card>
         <CardHeader className="gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -281,4 +339,3 @@ export function CustomersPage() {
 }
 
 export default CustomersPage;
-

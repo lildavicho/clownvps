@@ -26,7 +26,7 @@ function getImageKit(): ImageKit {
             urlEndpoint: IMAGEKIT_URL_ENDPOINT,
         });
 
-        console.log('[ImageKit] ✅ Client initialized');
+        console.log('[ImageKit] Client initialized');
     }
 
     return imagekit;
@@ -52,7 +52,7 @@ export async function uploadImage(
 ): Promise<UploadResult> {
     const ik = getImageKit();
 
-    console.log('[ImageKit] 📤 Uploading image:', { fileName, folder });
+    console.log('[ImageKit] Uploading image:', { fileName, folder });
 
     try {
         const result = await ik.upload({
@@ -63,7 +63,7 @@ export async function uploadImage(
             tags: ['product-image', 'clownvps'],
         });
 
-        console.log('[ImageKit] ✅ Upload successful:', {
+        console.log('[ImageKit] Upload successful:', {
             url: result.url,
             fileId: result.fileId,
             size: `${(result.size / 1024).toFixed(2)} KB`,
@@ -80,7 +80,7 @@ export async function uploadImage(
         };
     } catch (error: unknown) {
         const message = error instanceof Error ? error.message : 'Unknown error';
-        console.error('[ImageKit] ❌ Upload failed:', message);
+        console.error('[ImageKit] Upload failed:', message);
         throw new Error(`Failed to upload image: ${message}`);
     }
 }
@@ -91,14 +91,14 @@ export async function uploadImage(
 export async function deleteImage(fileId: string): Promise<void> {
     const ik = getImageKit();
 
-    console.log('[ImageKit] 🗑️ Deleting image:', fileId);
+    console.log('[ImageKit] Deleting image:', fileId);
 
     try {
         await ik.deleteFile(fileId);
-        console.log('[ImageKit] ✅ Image deleted:', fileId);
+        console.log('[ImageKit] Image deleted:', fileId);
     } catch (error: unknown) {
         const message = error instanceof Error ? error.message : 'Unknown error';
-        console.error('[ImageKit] ❌ Delete failed:', message);
+        console.error('[ImageKit] Delete failed:', message);
         throw new Error(`Failed to delete image: ${message}`);
     }
 }

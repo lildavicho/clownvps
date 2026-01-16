@@ -124,4 +124,65 @@ export const migrations: Migration[] = [
         on inventory(tenant_id, branch_id, variant_id);
     `,
   },
+  {
+    version: 3,
+    name: "offline_cache_tables",
+    sql: `
+      create table if not exists products_cache (
+        id text primary key,
+        data text not null,
+        last_synced integer not null
+      );
+
+      create table if not exists categories_cache (
+        id text primary key,
+        data text not null,
+        last_synced integer not null
+      );
+
+      create table if not exists customers_cache (
+        id text primary key,
+        data text not null,
+        last_synced integer not null
+      );
+
+      create table if not exists inventory_cache (
+        variant_id text primary key,
+        stock real not null,
+        last_synced integer not null
+      );
+
+      create table if not exists sales_pending_sync (
+        id text primary key,
+        data text not null,
+        created_at integer not null,
+        synced integer not null default 0,
+        sync_attempts integer not null default 0,
+        last_error text,
+        priority integer not null default 1
+      );
+
+      create table if not exists sync_queue (
+        id text primary key,
+        operation text not null,
+        endpoint text not null,
+        method text not null,
+        payload text not null,
+        created_at integer not null,
+        synced integer not null default 0,
+        sync_attempts integer not null default 0,
+        priority integer not null default 1,
+        last_error text
+      );
+
+      create table if not exists sync_metadata (
+        key text primary key,
+        value text not null,
+        updated_at integer not null
+      );
+
+      create index if not exists idx_sales_pending_sync_unsynced on sales_pending_sync(synced, priority, created_at);
+      create index if not exists idx_sync_queue_unsynced on sync_queue(synced, priority, created_at);
+    `,
+  },
 ];
